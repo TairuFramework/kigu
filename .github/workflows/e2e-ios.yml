@@ -51,9 +51,17 @@ jobs:
           path: |
             ~/Library/Caches/CocoaPods
             ${{ inputs.working-directory }}/ios/Pods
-          key: pods-${{ runner.os }}-${{ hashFiles(format('{0}/ios/Podfile.lock', inputs.working-directory)) }}
+          key: pods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', format('{0}/app.json', inputs.working-directory)) }}
           restore-keys: |
             pods-${{ runner.os }}-
+
+      - name: Cache React Native prebuilt artefacts
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/ReactNative
+          key: reactnative-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', format('{0}/package.json', inputs.working-directory)) }}
+          restore-keys: |
+            reactnative-${{ runner.os }}-
 
       - name: Cache Xcode DerivedData
         uses: actions/cache@v6
