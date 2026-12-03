@@ -51,16 +51,25 @@ jobs:
           path: |
             ~/Library/Caches/CocoaPods
             ${{ inputs.working-directory }}/ios/Pods
-          key: pods-${{ runner.os }}-${{ hashFiles(format('{0}/ios/Podfile.lock', inputs.working-directory)) }}
+          key: pods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', format('{0}/app.json', inputs.working-directory)) }}
           restore-keys: |
             pods-${{ runner.os }}-
+
+      - name: Cache React Native prebuilt artefacts
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/ReactNative
+          key: reactnative-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', format('{0}/package.json', inputs.working-directory)) }}
+          restore-keys: |
+            reactnative-${{ runner.os }}-
 
       - name: Cache Xcode DerivedData
         uses: actions/cache@v6
         with:
           path: ~/Library/Developer/Xcode/DerivedData
-          key: deriveddata-${{ runner.os }}-${{ hashFiles(format('{0}/ios/Podfile.lock', inputs.working-directory)) }}
+          key: deriveddata-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', format('{0}/app.json', inputs.working-directory)) }}-${{ github.sha }}
           restore-keys: |
+            deriveddata-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', format('{0}/app.json', inputs.working-directory)) }}-
             deriveddata-${{ runner.os }}-
 
       - name: Install ccache
@@ -70,8 +79,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/Library/Caches/ccache
-          key: ccache-${{ runner.os }}-${{ hashFiles(format('{0}/ios/Podfile.lock', inputs.working-directory)) }}
+          key: ccache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', format('{0}/app.json', inputs.working-directory)) }}-${{ github.sha }}
           restore-keys: |
+            ccache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', format('{0}/app.json', inputs.working-directory)) }}-
             ccache-${{ runner.os }}-
 
       - name: Install Maestro
