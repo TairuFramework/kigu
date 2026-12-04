@@ -47,3 +47,33 @@ State the policy once in `skills-check.json` at the repo root:
 ```
 
 Flags override the file — `kigu-check-skills --help` lists them.
+
+## Comment ratchet
+
+`kigu-check-comments` counts and removes code comments while preserving tool directives and literal contents.
+It discovers tracked and untracked source files through Git and honours ignored files.
+
+Run `kigu-check-comments baseline` once, then commit `comments-baseline.json`.
+Run `kigu-check-comments check` in CI to reject increases in each file.
+After removing comments, run `baseline` again to lower allowances.
+Only `baseline --init` can reset allowances upwards.
+
+Use `count [paths...] --json` for a report and `strip [paths...] --dry-run` to preview removals.
+Use `kigu-check-comments list [paths...] [--root dir] [--json]` to inspect every non-allowlisted comment.
+Paths narrow discovery to files or directories relative to the root.
+Text output uses `file:line:endLine: text`, with verbatim comment text including delimiters and whitespace.
+Line numbers are 1-based and inclusive.
+JSON output has this shape:
+
+```json
+{
+  "comments": [
+    { "file": "src/example.ts", "line": 2, "endLine": 2, "text": "// existing comment" }
+  ]
+}
+```
+
+`list` leaves files unchanged and excludes allowlisted directives, just like `count` and `strip`.
+Run `strip [paths...]` to rewrite source files.
+Every command accepts `--root <dir>`, which defaults to the current directory.
+Optional `ignore` globs and `allow` regex strings in the baseline customise the policy.

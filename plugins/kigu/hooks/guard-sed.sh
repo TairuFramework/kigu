@@ -1,7 +1,4 @@
 #!/bin/bash
-# PreToolUse hook: block in-place sed on macOS. BSD sed treats the -i argument
-# as a backup suffix and lacks \b word boundaries, so GNU-style invocations
-# silently no-op — codemods appear to succeed while changing nothing.
 
 [ "$(uname)" = "Darwin" ] || exit 0
 

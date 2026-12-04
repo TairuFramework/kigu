@@ -5,12 +5,15 @@
   "author": "Paul Le Cam",
   "type": "module",
   "scripts": {
+    "check:comments": "node packages/dev/check-comments.mjs check",
     "check:skills": "node packages/dev/check-skills.mjs",
     "format": "biome format --write .",
-    "lint": "biome check --write ./packages ./plugins"
+    "lint": "biome check --write ./packages ./plugins",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "@biomejs/biome": "catalog:"
+    "@biomejs/biome": "catalog:",
+    "vitest": "catalog:"
   },
   "packageManager": "pnpm@12.16.1"
 }
