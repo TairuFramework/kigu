@@ -1,11 +1,7 @@
 #!/usr/bin/env node
-// Validates a repo's Claude Code plugin skills. Structural rules always run; the
-// style rules (--cap, --forbid-code-blocks) are per-repo policy and opt-in.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-// Namespaces a skill reference can name. Anything here that is not the repo's own
-// plugin is a cross-repo reference, legal only when passed to --allow.
 const STACK = [
   'kigu',
   'sozai',
@@ -138,7 +134,6 @@ if (!existsSync(root)) {
   process.exit(2)
 }
 
-// Only the repo's own scope is validated — third-party names are none of our business.
 const scope = `@${plugin}/`
 const realPackages = existsSync(options.packages)
   ? new Set(
@@ -157,7 +152,6 @@ const skills = readdirSync(root, { withFileTypes: true })
 
 const allowed = new Set([plugin, ...options.allow])
 const foreign = STACK.filter((name) => !allowed.has(name))
-// Matches `/enkaku:discover` and a bare `enkaku:discover`, but not prose like `enkaku: the RPC layer`.
 const foreignRef = foreign.length
   ? new RegExp(`\\b(?:${foreign.join('|')}):[a-z][a-z-]*`, 'g')
   : null
@@ -172,9 +166,6 @@ for (const file of files) {
     const lines = text.split('\n').length
     if (lines > options.cap) failures.push(`${file}: ${lines} lines, cap is ${options.cap}`)
   }
-  // Skill references inside a fenced block illustrate a shape rather than pointing at
-  // anything, so they are exempt. Package names are not — a sample that imports a
-  // package that does not exist is still wrong.
   const prose = text.replace(FENCE, '')
   const outward = foreignRef ? prose.match(foreignRef) : null
   if (outward) failures.push(`${file}: outward reference ${[...new Set(outward)].join(', ')}`)
@@ -202,8 +193,6 @@ for (const skill of skills) {
     failures.push(`${file}: no frontmatter`)
     continue
   }
-  // Bare name: the plugin supplies the namespace, so `name: sozai:dataflow` would
-  // resolve as /sozai:sozai:dataflow.
   const name = frontmatter[1].match(/^name:\s*(.+)$/m)?.[1]?.trim()
   if (name !== skill) failures.push(`${file}: name is "${name}", expected "${skill}"`)
   if (!frontmatter[1].match(/^description:\s*\S/m)) failures.push(`${file}: no description`)

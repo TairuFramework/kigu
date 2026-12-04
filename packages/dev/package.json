@@ -14,6 +14,7 @@
     "./tsconfig.json": "./tsconfig.json"
   },
   "bin": {
+    "kigu-check-comments": "./check-comments.mjs",
     "kigu-check-skills": "./check-skills.mjs"
   },
   "files": [
@@ -22,7 +23,8 @@
     "swc.json",
     "tsconfig.json",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "check-comments.mjs"
   ],
   "dependencies": {
     "@biomejs/biome": "catalog:",

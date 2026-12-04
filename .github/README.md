@@ -31,6 +31,9 @@ jobs:
       ts-readiness-check: true                   # optional, default true
 ```
 
+`skills-check` enables plugin skill validation and defaults to `false`.
+`comments-check` runs `kigu-check-comments check` after lint and defaults to `false`.
+
 ### `e2e-web.yml`
 
 ```yaml

@@ -19,7 +19,7 @@ Canonical coding conventions for every TairuFramework stack repo. Single source 
 | Abbreviations | `threadID`, `HTTP`, `JWT` | `threadId`, `Http`, `Jwt` |
 | Type imports | `import type { Foo }` | `import('...').Foo` |
 | Function bodies | `{}` when multi-line | multi-line implicit-return arrow |
-| Comments | terse, why + surprises/risks | restating code, long prose |
+| Comments | tool directives only | code comments |
 | Placeholder values | real value, optional field, or throw | `{ id: '' }` to satisfy typecheck |
 | Scope of change | only what the request requires | drive-by refactors and "improvements" |
 | Build/tooling config | leave untouched unless the request is about it | "fixing" package.json scripts, lint config, `.npmrc` |
@@ -118,12 +118,7 @@ const format = (user: User) =>
 ```
 
 ### Comments
-- **Keep comments terse.** One line where one line does. Only essential context, minimal token count.
-- Comment the *why*, not the *what*. Self-explanatory code needs no comment.
-- **Spend comments on surprises.** Comment non-obvious constraints, ordering requirements,
-  footguns, upstream-bug workarounds, and anything a reader would otherwise "fix" and break.
-  Obvious code gets nothing. Surprising code gets a warning.
-- No redundant comments that restate the code, no commented-out code, no decorative banners.
+- **No code comments, only tool directives.** `kigu-check-comments check` enforces `comments-baseline.json`. Use `kigu:cleanup-comments` to pay down the baseline.
 - **No plan/implementation-specific references** in code, comments, `describe`/`test` names, or identifiers -- no internal task numbers, plan item labels (e.g. `G7`, `Task 6`), or ticket IDs. Reference the durable concept or external spec (e.g. `SEP-2243`, `x-mcp-header`) instead. Plan labels are ephemeral, and they are meaningless once the plan is archived.
 
 ### Placeholder Values
