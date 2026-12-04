@@ -15,5 +15,5 @@
     "@biomejs/biome": "catalog:",
     "vitest": "catalog:"
   },
-  "packageManager": "pnpm@12.16.1"
+  "packageManager": "pnpm@12.26.0"
 }
