@@ -267,14 +267,15 @@ function stripped(text, result) {
   let cursor = 0
   let originalLine = 0
   let current = { text: '', origin: 0 }
-  function append(value, origin) {
+  function append(value, startLine) {
+    let line = startLine
     for (const char of value) {
       if (char === '\n') {
         output.push(current)
-        current = { text: '', origin: origin + 1 }
-        origin++
+        line++
+        current = { text: '', origin: line }
       } else {
-        if (!current.text) current.origin = origin
+        if (!current.text) current.origin = line
         current.text += char
       }
     }
