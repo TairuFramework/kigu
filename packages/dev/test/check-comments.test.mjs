@@ -213,6 +213,17 @@ test.each(['GraphQL', 'graphql', 'gql', 'sql', 'SQL', 'html', 'css'])(
   },
 )
 
+test.each([
+  ['a.rs', '//! Module docs.\n//! More docs.\n\nuse std::fmt;\n', 'use std::fmt;\n'],
+  ['a.ts', '/**\n * Module docs.\n */\n\nexport const a = 1\n', 'export const a = 1\n'],
+  ['a.css', '/* Theme */\n\n.a {\n  color: red;\n}\n', '.a {\n  color: red;\n}\n'],
+  ['a.swift', '// Header\n\nimport Foundation\n', 'import Foundation\n'],
+])('strip leaves no blank first line in %s', (file, source, expected) => {
+  const root = repo({ [file]: source })
+  expect(run(root, 'strip').status).toBe(0)
+  expect(readFileSync(join(root, file), 'utf8')).toBe(expected)
+})
+
 test.each(['ts', 'js'])(
   'bare @internal JSDoc survives with arbitrary whitespace in %s',
   (extension) => {
