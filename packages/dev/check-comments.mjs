@@ -8,7 +8,7 @@ const JS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'
 const OTHER = new Set(['.rs', '.swift', '.kt', '.kts', '.java', '.css'])
 const K = ts.SyntaxKind
 const JS_ALLOW =
-  /biome-ignore(?:-all|-start|-end)?\b|@ts-(?:expect-error|ignore|nocheck|check)\b|^\/\/\/\s*<(?:reference|amd-module)\b|[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@jsx(?:ImportSource|Runtime|Frag)?\b|(?:istanbul|c8|v8)\s+ignore\b|@?vite-ignore\b|webpack[A-Z]\w*\s*:|eslint-disable[\w-]*|prettier-ignore\b|@(?:license|preserve)\b|^\/\*!/
+  /biome-ignore(?:-all|-start|-end)?\b|@ts-(?:expect-error|ignore|nocheck|check)\b|^\/\/\/\s*<(?:reference|amd-module)\b|[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@jsx(?:ImportSource|Runtime|Frag)?\b|(?:istanbul|c8|v8)\s+ignore\b|@?vite-ignore\b|webpack[A-Z]\w*\s*:|eslint-disable[\w-]*|prettier-ignore\b|@(?:vitest|jest)-environment\b|@(?:license|preserve)\b|^\/\*!/
 
 function parseJS(path, text) {
   return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
