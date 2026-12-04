@@ -309,7 +309,7 @@ function stripped(text, result) {
       (line, n) =>
         originalLines[line.origin]?.trim() === '' && (!n || line.origin === run[n - 1].origin + 1),
     )
-    if (!afterOpen && !beforeClose) kept.push(...(existing ? run : run.slice(0, 1)))
+    if (previous && !afterOpen && !beforeClose) kept.push(...(existing ? run : run.slice(0, 1)))
     i = end
   }
   return kept.map((line) => line.text).join('\n')
