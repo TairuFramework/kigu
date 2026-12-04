@@ -90,6 +90,35 @@ jobs:
           curl -Ls "https://get.maestro.mobile.dev" | bash
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
 
+      # Letting expo pick a simulator sometimes yields a UDID that xcodebuild
+      # cannot see on the runner. Pick an iPhone on the runtime matching the
+      # selected Xcode's iOS SDK, boot it and wait, then build on that UDID.
+      - name: Boot iOS simulator
+        id: simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version | cut -d. -f1-2)
+          runtime=$(xcrun simctl list runtimes available --json \
+            | jq -r --arg version "$sdk_version" \
+              '[.runtimes[] | select(.platform == "iOS" and (.version | split(".")[0:2] | join(".")) == $version)] | first | .identifier // empty')
+          if [ -z "$runtime" ]; then
+            echo "::error::No available iOS $sdk_version simulator runtime for $(xcodebuild -version | head -1)"
+            xcrun simctl list runtimes
+            exit 1
+          fi
+          udid=$(xcrun simctl list devices available --json \
+            | jq -r --arg runtime "$runtime" \
+              '[.devices[$runtime][]? | select(.name | startswith("iPhone"))] | first | .udid // empty')
+          if [ -z "$udid" ]; then
+            echo "::error::No available iPhone simulator on $runtime"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "Booting $udid on $runtime"
+          xcrun simctl bootstatus "$udid" -b
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
       - name: Build iOS app
         working-directory: ${{ inputs.working-directory }}
         # USE_CCACHE=1 makes React Native's Podfile post_install wire the
@@ -104,7 +133,7 @@ jobs:
           # ccache does not expand ~, so resolve CCACHE_DIR against $HOME here.
           export CCACHE_DIR="$HOME/Library/Caches/ccache"
           ccache --zero-stats
-          pnpm run ios:release
+          pnpm run ios:release --device "${{ steps.simulator.outputs.udid }}"
           ccache --show-stats
 
       - name: Run Maestro tests
