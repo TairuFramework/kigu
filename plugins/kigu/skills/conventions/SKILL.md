@@ -16,6 +16,9 @@ Canonical coding conventions for every TairuFramework stack repo. Single source 
 | Unknown shapes | `unknown`, `Record<string, unknown>` | `any` |
 | Class privacy | `#field` + getter | `private`, `readonly`, `protected` |
 | Constructor params | single `ClassNameParams` object | positional params |
+| Function params | single `FunctionNameParams` object at 3+ params | 3+ positional params |
+| Derived types | named, exported `type` | `ReturnType<typeof f>`, `Parameters<typeof f>[0]` |
+| Blank lines | between statements, functions, methods | inside one object, type or field group |
 | Abbreviations | `threadID`, `HTTP`, `JWT` | `threadId`, `Http`, `Jwt` |
 | Type imports | `import type { Foo }` | `import('...').Foo` |
 | Function bodies | `{}` when multi-line | multi-line implicit-return arrow |
@@ -38,6 +41,24 @@ Details and rationale below.
 - Use descriptive generic type parameter names beyond single letters (e.g., `TData`, `TError`)
 - Leverage conditional types and mapped types for complex transformations
 - Use intersection types for composition
+- **Name the types you need.** Do not derive a type from a value with `ReturnType<typeof f>`,
+  `Awaited<ReturnType<typeof f>>`, `Parameters<typeof f>[n]`, `ConstructorParameters` or
+  `InstanceType`. Give the function a named params or return type, export it, and import it.
+  Derive a type only when its owning package exports no named type, or for platform values such
+  as `ReturnType<typeof setTimeout>`.
+
+```typescript
+// Correct
+export type MemoryBus = {
+  publish: (topic: string, data: Uint8Array) => void
+}
+export function createMemoryBus(): MemoryBus {}
+
+let bus: MemoryBus
+
+// Incorrect
+let bus: ReturnType<typeof createMemoryBus>
+```
 
 ```typescript
 // Correct
@@ -87,6 +108,28 @@ class ConnectionManager {
   private transport: Transport
   readonly maxRetries: number
 }
+```
+
+### Function Parameters
+- **A function or method with 3 or more parameters takes one named parameters object.** Name its
+  type `FunctionNameParams`, define it with `type` next to the function, and destructure it in
+  the signature. Optional trailing parameters become optional properties.
+- One or two positional parameters are fine.
+- Keep positional parameters only when an external contract fixes the signature: an interface
+  from another library, a platform callback, a `Proxy` trap.
+
+```typescript
+// Correct
+type SealRecoveryParams = {
+  groupInfo: Uint8Array
+  publicKey: Uint8Array
+  requestID: string
+}
+
+function sealRecovery({ groupInfo, publicKey, requestID }: SealRecoveryParams): Uint8Array {}
+
+// Incorrect
+function sealRecovery(groupInfo: Uint8Array, publicKey: Uint8Array, requestID: string) {}
 ```
 
 ### Naming
@@ -152,6 +195,10 @@ All repos use **Biome** for linting and formatting. Configuration lives in the r
 - **Arrow functions**: always use parentheses -- `(param) => result`
 - **JSX brackets**: same line
 - **Imports**: Biome auto-organises imports
+- **Blank lines**: use them to separate statements into logical steps, and between functions,
+  methods and classes. Never put one inside a single object literal, type literal, call argument
+  list, or run of class fields. Never put one right after an opening brace or right before a
+  closing one. Biome does not enforce this.
 
 Run `pnpm run lint` to format and lint all packages. Run before committing.
 
