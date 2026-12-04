@@ -9,6 +9,8 @@ const OTHER = new Set(['.rs', '.swift', '.kt', '.kts', '.java', '.css'])
 const K = ts.SyntaxKind
 const JS_ALLOW =
   /biome-ignore(?:-all|-start|-end)?\b|@ts-(?:expect-error|ignore|nocheck|check)\b|^\/\/\/\s*<(?:reference|amd-module)\b|[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@jsx(?:ImportSource|Runtime|Frag)?\b|(?:istanbul|c8|v8)\s+ignore\b|@?vite-ignore\b|webpack[A-Z]\w*\s*:|eslint-disable[\w-]*|prettier-ignore\b|@(?:vitest|jest)-environment\b|@(?:license|preserve)\b|^\/\*!/
+const RUST_DOC_ALLOW =
+  /```|(?:^|\n)[\t ]*(?:\/\/[!/]|\*)?[\t ]*#[\t ]+(?:Safety|Panics|Errors)[\t ]*(?:#+[\t ]*)?(?:\*\/)?\r?$/m
 
 function parseJS(path, text) {
   return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
@@ -124,16 +126,20 @@ function scanOther(extension, text) {
   if (rust) {
     for (let index = 0; index < comments.length; index++) {
       const first = comments[index]
-      if (!/^\/\/[!/]/.test(text.slice(first.start, first.end))) continue
+      const value = text.slice(first.start, first.end)
+      const safety = /^\/\/\s*SAFETY:/.test(value)
+      if (!safety && !/^\/\/[!/]/.test(value)) continue
       let last = index
       while (
         last + 1 < comments.length &&
         /^[\t \r]*\n[\t ]*$/.test(text.slice(comments[last].end, comments[last + 1].start)) &&
-        /^\/\/[!/]/.test(text.slice(comments[last + 1].start, comments[last + 1].end))
+        (safety ? /^\/\/(?![!/])/ : /^\/\/[!/]/).test(
+          text.slice(comments[last + 1].start, comments[last + 1].end),
+        )
       )
         last++
-      if (text.slice(first.start, comments[last].end).includes('```')) {
-        for (let n = index; n <= last; n++) comments[n].doctest = true
+      if (safety || RUST_DOC_ALLOW.test(text.slice(first.start, comments[last].end))) {
+        for (let n = index; n <= last; n++) comments[n].rustAllowed = true
       }
       index = last
     }
@@ -146,14 +152,29 @@ function scan(path, text, extraAllow) {
   const result = JS.has(extension) ? scanJS(path, text) : scanOther(extension, text)
   for (const comment of result.comments) {
     const value = text.slice(comment.start, comment.end)
+    if (JS.has(extension) && value.startsWith('/**')) {
+      const content = value
+        .slice(3, -2)
+        .replace(/^[\t ]*\*/gm, '')
+        .trim()
+      if (content === '@internal') {
+        comment.allowed = true
+        continue
+      }
+      if (/(?:^|\s)@internal\b/.test(content)) {
+        comment.replacement = '/** @internal */'
+        comment.allowed = false
+        continue
+      }
+    }
     comment.allowed =
       extraAllow.some((regex) => regex.test(value)) ||
       (JS.has(extension)
         ? JS_ALLOW.test(value)
         : extension === '.rs'
-          ? comment.doctest ||
+          ? comment.rustAllowed ||
             /^\/\/\s*(?:SAFETY:|rustfmt::)/.test(value) ||
-            (/^\/\*[*!]/.test(value) && value.includes('```'))
+            (/^\/\*[*!]/.test(value) && RUST_DOC_ALLOW.test(value.slice(3)))
           : ['.swift', '.kt', '.kts'].includes(extension) &&
             /^\/\/\s*(?:swiftlint:|swift-format-ignore\b|ktlint-disable\b)/.test(value))
   }
@@ -183,7 +204,7 @@ function stripped(text, result) {
     )
     return (
       inside.length &&
-      inside.every((comment) => !comment.allowed) &&
+      inside.every((comment) => !comment.allowed && !comment.replacement) &&
       /^\s*$/.test(
         inside.reduceRight(
           (value, comment) =>
@@ -204,12 +225,22 @@ function stripped(text, result) {
     ),
   ]
   const edits = spans
-    .map(({ start, end }) => {
+    .map(({ start, end, replacement }) => {
       const lineStart = text.lastIndexOf('\n', start - 1) + 1
       const next = text.indexOf('\n', end)
       const lineEnd = next < 0 ? text.length : next
       const before = text.slice(lineStart, start)
       const after = text.slice(end, lineEnd)
+      if (replacement) {
+        const indentation = before.match(/^[\t ]*/)[0]
+        const newline = text.match(/\r?\n/)?.[0] ?? '\n'
+        if (before.trim()) replacement = `${newline}${indentation}${replacement}`
+        if (after.trim()) {
+          end += after.match(/^[\t ]*/)[0].length
+          replacement += `${newline}${indentation}`
+        }
+        return { start, end, replacement }
+      }
       if (/^[\t \r]*$/.test(before) && /^[\t \r]*$/.test(after))
         return { start: lineStart, end: next < 0 ? lineEnd : lineEnd + 1, replacement: '' }
       if (/^[\t \r]*$/.test(after)) {

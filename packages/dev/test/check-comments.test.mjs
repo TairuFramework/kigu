@@ -181,6 +181,116 @@ test('all JS directive families remain untouched', () => {
   expect(readFileSync(join(root, 'a.js'), 'utf8')).toBe(`#!/usr/bin/env node\n${directives}\n`)
 })
 
+test.each(['ts', 'js'])(
+  'bare @internal JSDoc survives with arbitrary whitespace in %s',
+  (extension) => {
+    const source =
+      '/** @internal */\nfunction a() {}\n/**\n *\n *  @internal\n *\n */\nfunction b() {}\n'
+    const root = repo({ [`a.${extension}`]: source })
+    expect(counts(root).total.comments).toBe(0)
+    expect(JSON.parse(run(root, 'list', '--json').out).comments).toEqual([])
+    expect(run(root, 'check').status).toBe(0)
+    expect(run(root, 'strip').status).toBe(0)
+    expect(readFileSync(join(root, `a.${extension}`), 'utf8')).toBe(source)
+  },
+)
+
+test.each(['\n', '\r\n'])(
+  '@internal with prose is counted until rewritten with %j newlines',
+  (newline) => {
+    const source = [
+      'namespace Hidden {',
+      '  /** Internal helper. @internal */',
+      '  export function a() {}',
+      '\t/**',
+      '\t * @internal',
+      '\t * Internal helper.',
+      '\t */',
+      '\texport function b() {}',
+      '}',
+      '',
+    ].join(newline)
+    const expected = [
+      'namespace Hidden {',
+      '  /** @internal */',
+      '  export function a() {}',
+      '\t/** @internal */',
+      '\texport function b() {}',
+      '}',
+      '',
+    ].join(newline)
+    const root = repo({ 'a.ts': source })
+    expect(counts(root).total.comments).toBe(2)
+    expect(JSON.parse(run(root, 'list', '--json').out).comments).toHaveLength(2)
+    expect(run(root, 'check').status).toBe(1)
+    expect(run(root, 'strip', '--dry-run').status).toBe(0)
+    expect(readFileSync(join(root, 'a.ts'), 'utf8')).toBe(source)
+    expect(run(root, 'strip').status).toBe(0)
+    expect(readFileSync(join(root, 'a.ts'), 'utf8')).toBe(expected)
+    expect(counts(root).total.comments).toBe(0)
+    expect(run(root, 'check').status).toBe(0)
+    expect(run(root, 'strip').out).toContain('0 comments')
+    expect(readFileSync(join(root, 'a.ts'), 'utf8')).toBe(expected)
+  },
+)
+
+test('ordinary comments containing @internal remain removable', () => {
+  const root = repo({ 'a.ts': '// @internal\n/* @internal */\n/** @internally */\n' })
+  expect(counts(root).total.comments).toBe(3)
+  expect(run(root, 'strip').status).toBe(0)
+  expect(readFileSync(join(root, 'a.ts'), 'utf8')).toBe('')
+})
+
+test('inline @internal prose is rewritten onto its own line', () => {
+  const root = repo({ 'a.ts': '  const a = 1; /** @internal helper */ const b = 2;\n' })
+  expect(run(root, 'strip').status).toBe(0)
+  const expected = '  const a = 1; \n  /** @internal */\n  const b = 2;\n'
+  expect(readFileSync(join(root, 'a.ts'), 'utf8')).toBe(expected)
+  expect(run(root, 'strip').out).toContain('0 comments')
+  expect(readFileSync(join(root, 'a.ts'), 'utf8')).toBe(expected)
+})
+
+test.each(['\n', '\r\n'])(
+  'Rust SAFETY continuations stop at blank lines and code with %j newlines',
+  (newline) => {
+    const kept = [
+      'fn f() {',
+      '  // SAFETY: pointer is valid',
+      '  // and remains valid',
+      '  // for this call.',
+      '  unsafe { call(); }',
+      '}',
+    ].join(newline)
+    const root = repo({
+      'a.rs': `${kept}${newline}${newline}// remove${newline}`,
+      'b.rs': '// SAFETY: valid\n// continuation\n\n// remove\nfn f() {}\n// remove\n',
+    })
+    expect(counts(root).total.comments).toBe(3)
+    expect(run(root, 'strip').status).toBe(0)
+    const output = readFileSync(join(root, 'a.rs'), 'utf8')
+    expect(output).toBe(`${kept}${newline}${newline === '\r\n' ? '\r' : ''}`)
+    expect(readFileSync(join(root, 'b.rs'), 'utf8')).toBe(
+      '// SAFETY: valid\n// continuation\n\nfn f() {}\n',
+    )
+    expect(run(root, 'strip').out).toContain('0 comments')
+    expect(readFileSync(join(root, 'a.rs'), 'utf8')).toBe(output)
+  },
+)
+
+test.each(['Safety', 'Panics', 'Errors'])(
+  'Rust doc blocks containing # %s are kept whole',
+  (heading) => {
+    const kept = `/// Description.\n///\n/// # ${heading}\n/// Required contract.\nfn a() {}\n/**\n * Description.\n * # ${heading}\n * Required contract.\n */\nfn b() {}\n`
+    const root = repo({ 'a.rs': `${kept}\n/// plain docs\n/* # ${heading} */\n` })
+    expect(counts(root).total.comments).toBe(2)
+    expect(run(root, 'strip').status).toBe(0)
+    const output = readFileSync(join(root, 'a.rs'), 'utf8')
+    expect(output).toBe(kept)
+    expect(run(root, 'strip').out).toContain('0 comments')
+    expect(readFileSync(join(root, 'a.rs'), 'utf8')).toBe(output)
+  },
+)
+
 test('Rust strings, chars, lifetimes, nested blocks, safety and doctests', () => {
   const kept = [
     'let a = br###"// raw /* text */"###;',
