@@ -90,9 +90,9 @@ jobs:
           curl -Ls "https://get.maestro.mobile.dev" | bash
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
 
-      # Letting expo pick a simulator sometimes yields a UDID that xcodebuild
-      # cannot see on the runner. Pick an iPhone on the runtime matching the
-      # selected Xcode's iOS SDK, boot it and wait, then build on that UDID.
+      # Simulators listed by simctl are not always usable by the selected Xcode
+      # on the runner. Pick an iPhone on the runtime matching its iOS SDK and
+      # boot it, so install and Maestro run on a known device.
       - name: Boot iOS simulator
         id: simulator
         shell: bash
@@ -133,8 +133,23 @@ jobs:
           # ccache does not expand ~, so resolve CCACHE_DIR against $HOME here.
           export CCACHE_DIR="$HOME/Library/Caches/ccache"
           ccache --zero-stats
-          pnpm run ios:release --device "${{ steps.simulator.outputs.udid }}"
+          # A generic build skips expo's install and launch: its launch through
+          # simctl openurl times out on some runners, and Maestro launches the
+          # app itself.
+          pnpm run ios:release --device generic --output "$RUNNER_TEMP/ios-app"
           ccache --show-stats
+
+      - name: Install iOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apps=("$RUNNER_TEMP"/ios-app/*.app)
+          if [ "${#apps[@]}" -ne 1 ]; then
+            echo "::error::Expected one .app in $RUNNER_TEMP/ios-app, found ${#apps[@]}"
+            exit 1
+          fi
+          xcrun simctl install "${{ steps.simulator.outputs.udid }}" "${apps[0]}"
 
       - name: Run Maestro tests
         working-directory: ${{ inputs.working-directory }}
