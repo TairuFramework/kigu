@@ -53,7 +53,7 @@ Flags override the file — `kigu-check-skills --help` lists them.
 `kigu-check-comments` counts and removes code comments while preserving tool directives and literal contents.
 It discovers tracked and untracked source files through Git and honours ignored files.
 
-Run `kigu-check-comments baseline` once, then commit `comments-baseline.json`.
+For first adoption, run `kigu-check-comments baseline --init`, then commit `comments-baseline.json`.
 Run `kigu-check-comments check` in CI to reject increases in each file.
 After removing comments, run `baseline` again to lower allowances.
 Only `baseline --init` can reset allowances upwards.
@@ -76,4 +76,34 @@ JSON output has this shape:
 `list` leaves files unchanged and excludes allowlisted directives, just like `count` and `strip`.
 Run `strip [paths...]` to rewrite source files.
 Every command accepts `--root <dir>`, which defaults to the current directory.
-Optional `ignore` globs and `allow` regex strings in the baseline customise the policy.
+Optional `ignore` globs in the baseline customise discovery.
+Never add per-repo `allow` entries. Fix missed directives in the tool with a test.
+
+The tool automatically keeps these comments:
+
+- Tool directives, including `@vitest-environment` and `@jest-environment` pragmas.
+- Bare `/** @internal */`, which drives tsc `stripInternal` and TypeDoc `excludeInternal`.
+  Strip rewrites `@internal` with prose to the bare tag.
+- Rust `// SAFETY:` comments and their continuation lines.
+- Whole Rust doc blocks containing `# Safety`, `# Panics`, `# Errors`, or a triple-backtick doctest.
+- Whole embedded-language tags: `/* GraphQL */`, `/* graphql */`, `/* gql */`, `/* sql */`, `/* SQL */`, `/* html */`, `/* css */`.
+
+A comment merely mentioning GraphQL in prose is still removed.
+Generated files are skipped. Check that the diff never touches generated files.
+
+After stripping, run `biome check --write <paths>`.
+An import used only by a deleted `{@link X}` becomes unused and needs removing.
+Biome's `noUnusedImports` fix requires `--unsafe`.
+Empty `catch { // ignore }` bodies collapse to `catch {}`, which is fine.
+Run typecheck and targeted tests per changed package. For Rust, run `cargo check --tests` for touched crates.
+Separate strip-caused failures from pre-existing failures in unchanged files or missing declarations.
+
+For repos with open work, use ledger-only mode: categorise comments and write the backlog without stripping.
+Adopt the ratchet with `baseline --init` to freeze counts at today's level, then strip later.
+Backlog line numbers refer to the pre-cleanup commit. State that commit in the backlog file.
+Split big repos by package so each agent's scope fits. Use one agent per scope, without nested agents.
+
+Wire the ratchet through a `check:comments` script running `kigu-check-comments check`.
+Enable `comments-check: true` on the Kigu reusable build-test workflow, or add a step to an existing CI job.
+Never create a new workflow file for this check.
+Consumers need a published `@kigu/dev` version that ships the `kigu-check-comments` bin.

@@ -44,14 +44,18 @@ Do not preserve decisions as code comments.
 
 6. Write excuses to `docs/agents/plans/backlog/YYYY-MM-DD-comment-excuses.md`.
    Write one bullet per hack: `path:line -- problem -- proposed fix`.
+   State the pre-cleanup commit in the backlog file, since line numbers refer to that commit.
    When no excuses exist, record that explicitly without inventing backlog items.
 7. Surface architectural contradictions and proposed documentation homes to the user.
 8. Run `kigu-check-comments strip <paths>` for the reviewed scope.
 9. Run `biome check --write <paths>` to lint and format changed source.
+   Remove imports used only by deleted `{@link X}` references. Biome `noUnusedImports` requires an unsafe fix.
 10. Run the repo's typecheck before tests.
 11. Run targeted tests for changed packages.
+    For Rust, run `cargo check --tests` for touched crates.
+    Separate strip-caused failures from pre-existing failures in unchanged files or missing declarations.
 12. Run `kigu-check-comments baseline` to tighten the ratchet.
-13. Run `kigu-check-comments check` and review the diff against the ledger.
+13. Run `kigu-check-comments check` and review the diff against the ledger. Check that no generated files changed.
 14. Commit separately per repo when the user's instructions permit commits.
 
 ## Ratchet and adoption
@@ -61,8 +65,15 @@ Do not preserve decisions as code comments.
 `kigu-check-comments baseline` only lowers existing allowances and refuses increases.
 For first adoption, run `kigu-check-comments baseline --init` and commit the baseline.
 Do not use `--init` to hide regressions.
+Add a `check:comments` script running `kigu-check-comments check`.
 In the Kigu reusable build-test workflow, enable the CI input `comments-check: true`.
-Baseline `ignore` globs and `allow` regex strings customise discovery and exemptions.
+Alternatively, add a step to an existing CI job. Never create a new workflow file.
+Consumers need a published `@kigu/dev` version that ships the `kigu-check-comments` bin.
+Baseline `ignore` globs customise discovery.
+Never add per-repo `allow` entries. Fix missed directives in the tool with a test.
+
+For repos with open work, use ledger-only mode: categorise comments and write the backlog without stripping.
+Adopt the ratchet with `baseline --init` to freeze counts at today's level. Strip later.
 
 ## Allowlisted directives
 
@@ -71,13 +82,19 @@ The tool keeps these directives and executable documentation:
 - Biome ignore variants, TypeScript `@ts-*`, triple-slash reference and AMD module directives.
 - Pure and no-side-effects annotations, JSX pragmas, Istanbul/c8/v8 coverage ignores.
 - Vite ignores, webpack annotations, ESLint disables, Prettier ignores.
+- Vitest/Jest environment pragmas (`@vitest-environment`, `@jest-environment`).
+- Bare `/** @internal */`, which drives tsc `stripInternal` and TypeDoc `excludeInternal`.
+  Strip rewrites `@internal` plus prose to the bare tag.
+- Whole embedded-language tag comments: `/* GraphQL */`, `/* graphql */`, `/* gql */`, `/* sql */`, `/* SQL */`, `/* html */`, `/* css */`.
 - Licence and preserve annotations (`@license`, `@preserve`, `/*!`), plus shebangs.
-- Rust `SAFETY:`, `rustfmt::` directives, and fenced Rust doctests.
-- SwiftLint, Swift format ignores, Kotlin lint disables, and baseline `allow` matches.
+- Rust `// SAFETY:` comments with continuation lines, plus `rustfmt::` directives.
+- Rust doc blocks containing `# Safety`, `# Panics`, `# Errors`, or a triple-backtick doctest, kept whole.
+- SwiftLint, Swift format ignores, and Kotlin lint disables.
 
 ## Large repos
 
-Split work by package, with one agent per package.
+Split big repos by package so each agent's scope fits.
+Use one agent per scope. Do not use nested agents.
 Give each agent exclusive paths and require a ledger for its package.
 Merge ledgers and deduplicate backlog items before tightening the repo baseline.
 Run typecheck before tests to catch structural failures early.
@@ -88,4 +105,5 @@ Run typecheck before tests to catch structural failures early.
 - WARNING: stripping JSDoc changes published `.d.ts` documentation. Review the declaration impact before committing.
 - Rust doctests are kept because removing executable documentation would remove tests.
 - Stripping collapses blank lines. Run Biome formatting afterwards through `biome check --write`.
-- Ledger line numbers refer to source before stripping. Preserve them when writing the backlog.
+- Empty `catch { // ignore }` bodies become `catch {}`, which is fine.
+- GraphQL mentioned in prose is removable. Only whole embedded-language tag comments are kept.

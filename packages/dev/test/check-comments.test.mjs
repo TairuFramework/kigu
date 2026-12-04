@@ -181,6 +181,38 @@ test('all JS directive families remain untouched', () => {
   expect(readFileSync(join(root, 'a.js'), 'utf8')).toBe(`#!/usr/bin/env node\n${directives}\n`)
 })
 
+test.each(['vitest', 'jest'])(
+  '%s environment pragmas are excluded from list and count and survive strip',
+  (runner) => {
+    const source = `// @${runner}-environment node\n/** @${runner}-environment jsdom */\nconst value = 1;\n`
+    const root = repo({ 'a.test.js': source })
+    const listed = run(root, 'list', '--json')
+    expect(listed.status).toBe(0)
+    expect(JSON.parse(listed.out)).toEqual({ comments: [] })
+    expect(counts(root).total.comments).toBe(0)
+    expect(run(root, 'strip').status).toBe(0)
+    expect(readFileSync(join(root, 'a.test.js'), 'utf8')).toBe(source)
+  },
+)
+
+test.each(['GraphQL', 'graphql', 'gql', 'sql', 'SQL', 'html', 'css'])(
+  'whole %s tag comments survive while GraphQL prose is removed',
+  (tag) => {
+    const kept = `const query = /* ${tag} */ \`query { id }\`;\n`
+    const prose = '/* This query uses GraphQL for fetching records. */'
+    const root = repo({ 'a.js': `${kept}${prose}\n` })
+    const listed = run(root, 'list', '--json')
+    expect(listed.status).toBe(0)
+    expect(JSON.parse(listed.out)).toEqual({
+      comments: [{ file: 'a.js', line: 2, endLine: 2, text: prose }],
+    })
+    expect(counts(root).total.comments).toBe(1)
+    expect(run(root, 'strip').status).toBe(0)
+    expect(readFileSync(join(root, 'a.js'), 'utf8')).toBe(kept)
+    expect(counts(root).total.comments).toBe(0)
+  },
+)
+
 test.each(['ts', 'js'])(
   'bare @internal JSDoc survives with arbitrary whitespace in %s',
   (extension) => {
