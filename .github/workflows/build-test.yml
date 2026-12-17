@@ -43,7 +43,7 @@ env:
 
 jobs:
   build:
-    name: on Node ${{ matrix.node }}
+    name: build / Node ${{ matrix.node }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -71,15 +71,53 @@ jobs:
         if: ${{ inputs.skills-check }}
         run: pnpm run check:skills
 
-      - name: Unit tests
-        run: pnpm run test
-
-      - name: Integration tests
-        if: ${{ inputs.integration-tests-dir != '' }}
-        working-directory: ${{ inputs.integration-tests-dir }}
-        run: pnpm run test
-
       - name: TS 7 readiness check (stableTypeOrdering)
         if: ${{ inputs.ts-readiness-check }}
         run: pnpm -r exec tsc --noEmit --skipLibCheck --stableTypeOrdering
         continue-on-error: true
+
+  unit:
+    name: unit / Node ${{ matrix.node }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ${{ fromJSON(inputs.node-versions) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup environment
+        uses: TairuFramework/kigu/setup@main
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Unit tests
+        run: pnpm run test
+
+  integration:
+    name: integration / Node ${{ matrix.node }}
+    needs: build
+    if: ${{ inputs.integration-tests-dir != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ${{ fromJSON(inputs.node-versions) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup environment
+        uses: TairuFramework/kigu/setup@main
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Integration tests
+        working-directory: ${{ inputs.integration-tests-dir }}
+        run: pnpm run test
