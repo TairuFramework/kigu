@@ -34,6 +34,10 @@ jobs:
 `skills-check` enables plugin skill validation and defaults to `false`.
 `comments-check` runs `kigu-check-comments check` after lint and defaults to `false`.
 
+Each Node version runs three jobs. `build` installs, builds, lints and runs the readiness check.
+`unit` and `integration` wait for it, then run in parallel. Their setup restores the turbo cache
+that `build` saved for the commit, so the build replays instead of compiling again.
+
 ### `e2e-web.yml`
 
 ```yaml
@@ -78,7 +82,8 @@ Workflows assume conventional pnpm scripts: `lint`, `test`, `build`, and (e2e) `
 `android:release`, `ios:release`. Override only paths/runner via inputs.
 
 Integration tests stay separate from unit tests: they live in their own directory (wired via
-`integration-tests-dir`) and run only after the unit sweep passes in `build-test.yml`. Do not
-fold them into a package's `test` script.
+`integration-tests-dir`) and run in their own job in `build-test.yml`. Do not fold them into a
+package's `test` script. When the integration directory is a workspace package, filter it out of
+the root `test` script, or it runs in both jobs.
 
 `ci.yml` is kigu's own CI (not reusable): it runs actionlint over these assets and lints the repo with biome.
