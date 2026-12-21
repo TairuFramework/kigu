@@ -15,7 +15,7 @@ on:
       node-version:
         type: string
         required: false
-        default: "24"
+        default: "26"
 
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
         os: ${{ fromJSON(inputs.os) }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup environment
         uses: TairuFramework/kigu/setup@main
