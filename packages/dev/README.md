@@ -22,9 +22,10 @@ add e.g. `"types": ["node"]` in a package that uses Node.js globals.
 
 ## TypeScript 7
 
-`tsc` is TypeScript 7. Its `typescript` module no longer exports the old compiler API
-(`createProgram`, `createSourceFile`, `transpileModule`). A script or test that needs it must
-declare `@typescript/typescript6` and import from there. That package also provides `tsc6`.
+`tsc` is TypeScript 7. The `typescript` module only exports the version. The compiler API is in
+`typescript/sync` (`new API()`, then `createProgram`, `createSourceFile` or `transpileModule`; close
+it when done) and `typescript/ast` (node types, guards and the scanner). A tool that still needs the
+TypeScript 6 API must declare `@typescript/typescript6` itself. That package also provides `tsc6`.
 
 TypeScript 7 rejects `baseUrl` and `moduleResolution: node`. Write `paths` entries relative to
 the tsconfig (`"./packages/*"`) and use `nodenext` or `bundler`.

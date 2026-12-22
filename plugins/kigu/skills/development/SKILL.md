@@ -21,7 +21,7 @@ All repos use pnpm workspaces with Turbo for build orchestration.
 ### Compilation
 - SWC compiles JavaScript, not tsc. TypeScript is type checking + declaration generation only (strict, ES2025).
 - Generated files land in `lib/` and are never edited.
-- `tsc` is TypeScript 7. Code that needs the old compiler API imports it from `@typescript/typescript6`.
+- `tsc` is TypeScript 7. Code that needs the compiler API imports it from `typescript/sync` and `typescript/ast`.
 
 ### Turbo graph
 - `test:types` depends on `^build:types` only, not on the package's own `build:types`.
