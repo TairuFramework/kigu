@@ -148,18 +148,25 @@ test.each([
   'codes.KB07',
   'type Codes = { KB07: string }',
   'enum Codes { KB07 }',
+  'const { KB07 } = codes',
+  'const { KB07: x } = codes',
+  'type T = Codes.KB07',
+  'let t: typeof codes.KB07',
+  "const code = 'KB07:' + reason",
   ...['KB07:', 'KB07'].map((head) => `const code = \`${head}\${reason}\``),
 ])('rejects a literal code in %s', (source) => {
   const root = repo({ 'error-codes.json': config([]), 'packages/a/src/x.ts': source })
   const result = run(root, 'check')
   expect(result.status).toBe(1)
   expect(result.err).toContain('packages/a/src/x.ts:1 literal error code KB07')
+  expect(result.err.trim().split('\n')).toHaveLength(1)
 })
 
 test.each([
   [`if c == '"' { "KB07" }`, 1],
   ['let s = "first\nsecond"; let code = "KB07";', 2],
-])('finds a Rust code after other quotes in %s', (source, line) => {
+  ['let code = "KB07:";', 1],
+])('finds a Rust code in %s', (source, line) => {
   const root = repo({ 'error-codes.json': config([]), 'crates/a/src/lib.rs': source })
   const result = run(root, 'check')
   expect(result.status).toBe(1)

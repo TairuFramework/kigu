@@ -8,7 +8,7 @@ import ts from 'typescript'
 const CONFIG = 'error-codes.json'
 const NAMESPACES = ['SZ', 'HZ', 'KK', 'EK', 'TK', 'TJ', 'KM', 'MK', 'KB', 'YS']
 const PREFIX = `(?:${NAMESPACES.join('|')})[0-9]{2}`
-const CODE = `${PREFIX}(?::[A-Z0-9_]+)?`
+const CODE = `${PREFIX}(?::[A-Z0-9_]*)?`
 const LITERAL = new RegExp(`^${CODE}$`)
 const HEAD = new RegExp(`^${PREFIX}(?=:|$)`)
 const RUST_CODE = new RegExp(`"(${CODE})"`, 'g')
@@ -118,19 +118,8 @@ function scanTypeScript({ path, text, namespace, reasons }) {
       return
     }
 
-    if (ts.isStringLiteralLike(node) && LITERAL.test(node.text)) {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && LITERAL.test(node.text)) {
       report(node, `literal error code ${node.text}`)
-      return
-    }
-
-    const property =
-      ts.isPropertyAccessExpression(node) ||
-      ts.isObjectLiteralElementLike(node) ||
-      ts.isClassElement(node) ||
-      ts.isTypeElement(node) ||
-      ts.isEnumMember(node)
-    if (property && node.name && ts.isIdentifier(node.name) && LITERAL.test(node.name.text)) {
-      report(node.name, `literal error code ${node.name.text}`)
     }
   }
 
