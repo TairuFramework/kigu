@@ -183,6 +183,53 @@ type User = { id?: string; name: string }
 
 ---
 
+## Errors
+
+A code combines the repo namespace and a two-digit category.
+For example, `KB06` means a conflict in Kubun.
+The reason in `data.reason` identifies the exact case.
+
+| No. | Name | Meaning | Usual action |
+|---|---|---|---|
+| 01 | `internal` | Unexpected failure | Report |
+| 02 | `invalid` | The input, state or proof is not acceptable | Do not retry unchanged |
+| 03 | `unauthenticated` | Credentials are missing, expired or rejected | Sign in |
+| 04 | `denied` | The caller is known but not allowed | Stop, or request access |
+| 05 | `notFound` | The target does not exist or is not visible | Treat as absent |
+| 06 | `conflict` | The caller's view is stale or incomplete | Refresh or supply what is missing, then decide whether to retry |
+| 07 | `limited` | A quota, rate or capacity limit was reached | Back off |
+| 08 | `unavailable` | The operation did not run and may work later | Retry |
+| 09 | `outcomeUnknown` | The operation was sent and may or may not have run | Check before retrying |
+| 10 | `cancelled` | The caller or its owner stopped the operation, which may already have run | Ignore, or check first if it was a write |
+| 11 | `unsupported` | The feature or operation does not exist here | Fall back |
+
+| Prefix | Repo | Prefix | Repo |
+|---|---|---|---|
+| `SZ` | sozai | `TJ` | tejika |
+| `HZ` | hozon | `KM` | kumiai |
+| `KK` | kokuin | `MK` | mokei |
+| `EK` | enkaku | `KB` | kubun |
+| `TK` | teikyo | `YS` | yosura |
+
+Kigu and Sakui have no namespace.
+
+Call `defineErrors` only in `error-registry.ts`.
+Use a literal namespace and a literal object of reasons.
+Give each reason a unique `UPPER_SNAKE` name within its namespace, up to 59 characters.
+Keep literal codes in `error-registry.ts` or Rust's `error_registry.rs`.
+
+Choose one of three checks.
+
+- Check the category across all namespaces.
+- Check the category within one namespace.
+- Check an exact reason within one namespace.
+
+Never check the namespace alone.
+WARNING -- never branch on `message`. Its text can change.
+
+WARNING -- review every addition to `public` in `error-codes.json` because public reasons are visible to peers.
+Never mark an error rebuilt from a peer as public.
+
 ## 2. Formatting
 
 All repos use **Biome** for linting and formatting. Configuration lives in the repo root.

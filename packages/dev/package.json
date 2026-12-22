@@ -1,6 +1,6 @@
 {
   "name": "@kigu/dev",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Shared dev toolchain preset",
   "repository": {
     "type": "git",
@@ -15,6 +15,7 @@
   },
   "bin": {
     "kigu-check-comments": "./check-comments.mjs",
+    "kigu-check-error-codes": "./check-error-codes.mjs",
     "kigu-check-skills": "./check-skills.mjs"
   },
   "files": [
@@ -24,7 +25,8 @@
     "tsconfig.json",
     "README.md",
     "LICENSE",
-    "check-comments.mjs"
+    "check-comments.mjs",
+    "check-error-codes.mjs"
   ],
   "dependencies": {
     "@biomejs/biome": "catalog:",

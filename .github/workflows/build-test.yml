@@ -27,6 +27,11 @@ on:
         type: boolean
         required: false
         default: false
+      error-codes-check:
+        description: "Run kigu-check-error-codes check"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -66,6 +71,10 @@ jobs:
       - name: Check comments
         if: ${{ inputs.comments-check }}
         run: pnpm exec kigu-check-comments check
+
+      - name: Check error codes
+        if: ${{ inputs.error-codes-check }}
+        run: pnpm exec kigu-check-error-codes check
 
       - name: Check skills
         if: ${{ inputs.skills-check }}

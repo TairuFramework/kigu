@@ -34,6 +34,9 @@ jobs:
 `skills-check` enables plugin skill validation and defaults to `false`.
 `comments-check` runs `kigu-check-comments check` after lint and defaults to `false`.
 
+`error-codes-check` runs `pnpm exec kigu-check-error-codes check` after the comment check and defaults to `false`.
+It requires `@kigu/dev` 0.3.8 or later and a root `error-codes.json`.
+
 Each Node version runs three jobs. `build` installs, builds, lints and runs the readiness check.
 `unit` and `integration` wait for it, then run in parallel. Their setup restores the turbo cache
 that `build` saved for the commit, so the build replays instead of compiling again.
