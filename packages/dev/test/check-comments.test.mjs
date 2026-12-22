@@ -485,7 +485,7 @@ test('CRLF source and operator boundaries survive removal', () => {
 })
 
 test('stripped JS and TS parse with no increase in diagnostics', async () => {
-  const { default: ts } = await import('typescript')
+  const { default: ts } = await import('@typescript/typescript6')
   const inputs = {
     'a.ts':
       '/** docs */\nconst f = <T,>(value: T) => value; // trailing\nconst t = `a ${f({ a: 1 /* gone */ })} // literal`;\n',

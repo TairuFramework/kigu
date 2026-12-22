@@ -39,7 +39,9 @@ done
 
 TSC=$(find_bin "$DIR" tsc)
 if [ -f "$DIR/tsconfig.json" ] && [ -n "$TSC" ]; then
-  TSC_OUT=$(cd "$DIR" && "$TSC" --noEmit --skipLibCheck --pretty false 2>&1)
+  TSCONFIG=tsconfig.json
+  [ -f "$DIR/tsconfig.test.json" ] && TSCONFIG=tsconfig.test.json
+  TSC_OUT=$(cd "$DIR" && "$TSC" --noEmit --skipLibCheck --pretty false -p "$TSCONFIG" 2>&1)
   if [ $? -ne 0 ]; then
     ISSUES="$ISSUES=== Type errors ($DIR) ===
 $(echo "$TSC_OUT" | head -40)
