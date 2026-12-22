@@ -7,7 +7,7 @@ tools and the configs they drive stay in sync.
 ```jsonc
 // a repo's package.json
 {
-  "devDependencies": { "@kigu/dev": "^0.1.0" }
+  "devDependencies": { "@kigu/dev": "^0.4.0" }
 }
 ```
 
@@ -19,6 +19,16 @@ Then extend the configs:
 
 Note: the tsconfig sets `"types": []`, so ambient type packages are opt-in —
 add e.g. `"types": ["node"]` in a package that uses Node.js globals.
+
+## TypeScript 7
+
+`tsc` is TypeScript 7. The `typescript` module only exports the version. The compiler API is in
+`typescript/sync` (`new API()`, then `createProgram`, `createSourceFile` or `transpileModule`; close
+it when done) and `typescript/ast` (node types, guards and the scanner). A tool that still needs the
+TypeScript 6 API must declare `@typescript/typescript6` itself. That package also provides `tsc6`.
+
+TypeScript 7 rejects `baseUrl` and `moduleResolution: node`. Write `paths` entries relative to
+the tsconfig (`"./packages/*"`) and use `nodenext` or `bundler`.
 
 ## Skills check
 

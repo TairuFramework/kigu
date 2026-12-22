@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { API } from 'typescript/sync'
 import { afterEach, expect, test } from 'vitest'
 
 const cli = resolve(import.meta.dirname, '../check-comments.mjs')
@@ -484,8 +485,29 @@ test('CRLF source and operator boundaries survive removal', () => {
   expect(readFileSync(join(root, 'a.ts'), 'utf8')).toBe('const x = 1 + + 2;\r\nconst y = 3;\r\n')
 })
 
-test('stripped JS and TS parse with no increase in diagnostics', async () => {
-  const { default: ts } = await import('typescript')
+test('strip refuses an edit that adds parse errors', () => {
+  const source = 'const x = <A b={/* gone */} />\n'
+  const root = repo({ 'a.tsx': source })
+  const result = run(root, 'strip')
+  expect(result.status).toBe(1)
+  expect(result.err).toContain(
+    'a.tsx: stripping increases TypeScript parse diagnostics (0 to 1); file unchanged',
+  )
+  expect(readFileSync(join(root, 'a.tsx'), 'utf8')).toBe(source)
+})
+
+test('strip handles declaration files', () => {
+  const files = ['a.d.ts', 'b.d.mts', 'c.d.css.ts']
+  const root = repo(
+    Object.fromEntries(files.map((path) => [path, '// gone\nexport declare const x: number\n'])),
+  )
+  expect(run(root, 'strip')).toMatchObject({ status: 0, err: '' })
+  for (const path of files)
+    expect(readFileSync(join(root, path), 'utf8')).toBe('export declare const x: number\n')
+})
+
+test('stripped JS and TS parse with no increase in diagnostics', () => {
+  using api = new API()
   const inputs = {
     'a.ts':
       '/** docs */\nconst f = <T,>(value: T) => value; // trailing\nconst t = `a ${f({ a: 1 /* gone */ })} // literal`;\n',
@@ -497,7 +519,8 @@ test('stripped JS and TS parse with no increase in diagnostics', async () => {
   for (const [path, input] of Object.entries(inputs)) {
     const output = readFileSync(join(root, path), 'utf8')
     const parse = (text) =>
-      ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true).parseDiagnostics.length
+      api.transpileModule(text, { fileName: join(root, path), reportDiagnostics: true }).diagnostics
+        ?.length ?? 0
     expect(parse(output)).toBeLessThanOrEqual(parse(input))
   }
   expect(readFileSync(join(root, 'c.js'), 'utf8')).toBe('const r = /[/*]/;\n')

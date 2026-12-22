@@ -17,7 +17,7 @@ Shared GitHub Actions CI for the stack's runtime repos. Consume by git ref, pinn
 
 Call from a thin workflow in the consumer repo.
 
-### `build-test.yml` — lint + unit (+ optional integration) + TS readiness
+### `build-test.yml` — lint + unit (+ optional integration)
 
 ```yaml
 name: Build and test
@@ -28,16 +28,16 @@ jobs:
     with:
       node-versions: '[24, 26]'                  # optional, JSON array
       integration-tests-dir: tests/integration   # optional, omit to skip
-      ts-readiness-check: true                   # optional, default true
 ```
 
 `skills-check` enables plugin skill validation and defaults to `false`.
 `comments-check` runs `kigu-check-comments check` after lint and defaults to `false`.
+`ts-readiness-check` is deprecated and ignored. Remove it from callers.
 
 `error-codes-check` runs `pnpm exec kigu-check-error-codes check` after the comment check and defaults to `false`.
-It requires `@kigu/dev` 0.3.8 or later and a root `error-codes.json`.
+It requires `@kigu/dev` 0.4.2 or later and a root `error-codes.json`.
 
-Each Node version runs three jobs. `build` installs, builds, lints and runs the readiness check.
+Each Node version runs three jobs. `build` installs, builds, lints and runs the optional checks.
 `unit` and `integration` wait for it, then run in parallel. Their setup restores the turbo cache
 that `build` saved for the commit, so the build replays instead of compiling again.
 

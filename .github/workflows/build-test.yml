@@ -13,10 +13,10 @@ on:
         required: false
         default: ""
       ts-readiness-check:
-        description: "Run the TS 7 stableTypeOrdering readiness check"
+        description: "Deprecated, ignored. Kept until every caller stops passing it"
         type: boolean
         required: false
-        default: true
+        default: false
       skills-check:
         description: "Run the caller repo check:skills script (plugin skills validation)"
         type: boolean
@@ -79,11 +79,6 @@ jobs:
       - name: Check skills
         if: ${{ inputs.skills-check }}
         run: pnpm run check:skills
-
-      - name: TS 7 readiness check (stableTypeOrdering)
-        if: ${{ inputs.ts-readiness-check }}
-        run: pnpm -r exec tsc --noEmit --skipLibCheck --stableTypeOrdering
-        continue-on-error: true
 
   unit:
     name: unit / Node ${{ matrix.node }}
