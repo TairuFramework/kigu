@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, expect, test } from 'vitest'
 
 const cli = resolve(import.meta.dirname, '../check-error-codes.mjs')
@@ -139,4 +140,63 @@ test('allows registry literals, unrelated strings and untracked files', () => {
   })
   put(root, { path: 'apps/a/src/x.ts', text: "'EK02'" })
   expect(run(root, 'check').status).toBe(0)
+})
+
+test.each([
+  "const codes = { KB07: 'denied' }",
+  'const codes = { KB07 }',
+  'codes.KB07',
+  'type Codes = { KB07: string }',
+  'enum Codes { KB07 }',
+  ...['KB07:', 'KB07'].map((head) => `const code = \`${head}\${reason}\``),
+])('rejects a literal code in %s', (source) => {
+  const root = repo({ 'error-codes.json': config([]), 'packages/a/src/x.ts': source })
+  const result = run(root, 'check')
+  expect(result.status).toBe(1)
+  expect(result.err).toContain('packages/a/src/x.ts:1 literal error code KB07')
+})
+
+test.each([
+  [`if c == '"' { "KB07" }`, 1],
+  ['let s = "first\nsecond"; let code = "KB07";', 2],
+])('finds a Rust code after other quotes in %s', (source, line) => {
+  const root = repo({ 'error-codes.json': config([]), 'crates/a/src/lib.rs': source })
+  const result = run(root, 'check')
+  expect(result.status).toBe(1)
+  expect(result.err).toContain(`crates/a/src/lib.rs:${line} literal error code KB07`)
+})
+
+test.each([2, 40, 41])('update matches Biome for reasons of length %i', (length) => {
+  const reasons = ['A'.repeat(length), 'B'.repeat(length)]
+  const root = repo({
+    'error-codes.json': config([]),
+    'packages/a/src/error-registry.ts': registry(
+      reasons.map((name) => `${name}: { category: 'denied', public: true }`).join(', '),
+    ),
+  })
+  expect(run(root, 'update').status).toBe(0)
+
+  const output = readFileSync(join(root, 'error-codes.json'), 'utf8')
+  const biome = fileURLToPath(import.meta.resolve('@biomejs/biome/bin/biome'))
+  const formatted = spawnSync(
+    process.execPath,
+    [biome, 'format', '--stdin-file-path=error-codes.json'],
+    {
+      cwd: resolve(import.meta.dirname, '../../..'),
+      encoding: 'utf8',
+      input: output,
+    },
+  )
+  expect(formatted.status, formatted.stderr).toBe(0)
+  expect(output).toBe(formatted.stdout)
+})
+
+test.each(['x.ts', 'error-registry.ts'])('rejects a renamed defineErrors import in %s', (file) => {
+  const root = repo({
+    'error-codes.json': config([]),
+    [`packages/a/src/${file}`]: "import { defineErrors as d } from '@sozai/error'",
+  })
+  const result = run(root, 'check')
+  expect(result.status).toBe(1)
+  expect(result.err).toContain('do not rename defineErrors')
 })

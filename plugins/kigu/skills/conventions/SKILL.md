@@ -183,7 +183,7 @@ type User = { id?: string; name: string }
 
 ---
 
-## Errors
+## 1.1. Errors
 
 A code combines the repo namespace and a two-digit category.
 For example, `KB06` means a conflict in Kubun.
@@ -220,15 +220,19 @@ Keep literal codes in `error-registry.ts` or Rust's `error_registry.rs`.
 
 Choose one of three checks.
 
-- Check the category across all namespaces.
-- Check the category within one namespace.
-- Check an exact reason within one namespace.
+- Use `hasCategory(error, category)` across all namespaces.
+- Use `Registry.hasCategory(error, category)` within the registry's namespace.
+- Use `Registry.is(error, reason)` for an exact reason within the registry's namespace.
+
+Each check returns a boolean. Pass multiple categories or reasons as separate arguments to match any of them.
 
 Never check the namespace alone.
 WARNING -- never branch on `message`. Its text can change.
 
 WARNING -- review every addition to `public` in `error-codes.json` because public reasons are visible to peers.
 Never mark an error rebuilt from a peer as public.
+
+---
 
 ## 2. Formatting
 

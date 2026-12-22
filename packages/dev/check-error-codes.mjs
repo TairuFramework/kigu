@@ -7,7 +7,11 @@ import ts from 'typescript'
 
 const CONFIG = 'error-codes.json'
 const NAMESPACES = ['SZ', 'HZ', 'KK', 'EK', 'TK', 'TJ', 'KM', 'MK', 'KB', 'YS']
-const CODE = new RegExp(`^(?:${NAMESPACES.join('|')})[0-9]{2}(?::[A-Z0-9_]+)?$`)
+const PREFIX = `(?:${NAMESPACES.join('|')})[0-9]{2}`
+const CODE = `${PREFIX}(?::[A-Z0-9_]+)?`
+const LITERAL = new RegExp(`^${CODE}$`)
+const HEAD = new RegExp(`^${PREFIX}(?=:|$)`)
+const RUST_CODE = new RegExp(`"(${CODE})"`, 'g')
 const SOURCE = /^(?:(?:packages|apps)\/[^/]+\/src\/.+\.tsx?|crates\/[^/]+\/src\/.+\.rs)$/
 
 function validReason(reason) {
@@ -107,9 +111,38 @@ function scanTypeScript({ path, text, namespace, reasons }) {
     fail(`${path}:${line + 1}`, message)
   }
 
-  function visit(node) {
-    if (!registry && ts.isStringLiteralLike(node) && CODE.test(node.text)) {
+  function checkLiteral(node) {
+    if (ts.isTemplateHead(node)) {
+      const match = HEAD.exec(node.text)
+      if (match) report(node, `literal error code ${match[0]}`)
+      return
+    }
+
+    if (ts.isStringLiteralLike(node) && LITERAL.test(node.text)) {
       report(node, `literal error code ${node.text}`)
+      return
+    }
+
+    const property =
+      ts.isPropertyAccessExpression(node) ||
+      ts.isObjectLiteralElementLike(node) ||
+      ts.isClassElement(node) ||
+      ts.isTypeElement(node) ||
+      ts.isEnumMember(node)
+    if (property && node.name && ts.isIdentifier(node.name) && LITERAL.test(node.name.text)) {
+      report(node.name, `literal error code ${node.name.text}`)
+    }
+  }
+
+  function visit(node) {
+    if (!registry) checkLiteral(node)
+
+    if (
+      ts.isImportSpecifier(node) &&
+      node.propertyName?.text === 'defineErrors' &&
+      node.name.text !== 'defineErrors'
+    ) {
+      report(node, 'do not rename defineErrors')
     }
 
     if (ts.isCallExpression(node)) {
@@ -131,10 +164,19 @@ function scanRust(path, text) {
   if (basename(path) === 'error_registry.rs') return
 
   for (const [index, line] of text.split('\n').entries()) {
-    for (const [, value] of line.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
-      if (CODE.test(value)) fail(`${path}:${index + 1}`, `literal error code ${value}`)
+    for (const [, value] of line.matchAll(RUST_CODE)) {
+      fail(`${path}:${index + 1}`, `literal error code ${value}`)
     }
   }
+}
+
+function formatConfig(config, list) {
+  const json = JSON.stringify({ ...config, public: list }, null, 2)
+  const inline = `  "public": [${list.map((reason) => JSON.stringify(reason)).join(', ')}]`
+  return json.replace(/^ {2}"public": \[[^\]]*\],?/m, (block) => {
+    const line = block.endsWith(',') ? `${inline},` : inline
+    return line.length <= 100 ? line : block
+  })
 }
 
 function run(command, root) {
@@ -164,7 +206,7 @@ function run(command, root) {
 
   const list = [...reasons.keys()].filter((reason) => reasons.get(reason)).sort()
   if (command === 'update') {
-    writeFileSync(path, `${JSON.stringify({ ...config, public: list }, null, 2)}\n`)
+    writeFileSync(path, `${formatConfig(config, list)}\n`)
   } else if (JSON.stringify(list) !== JSON.stringify(config.public)) {
     fail(`${CONFIG}:1`, 'public reasons changed. Run kigu-check-error-codes update')
   }
