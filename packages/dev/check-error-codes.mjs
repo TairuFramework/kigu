@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, join, matchesGlob } from 'node:path'
+import { basename, join, matchesGlob, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
+import { API } from 'typescript/sync'
 
 const CONFIG = 'error-codes.json'
 const NAMESPACES = ['SZ', 'HZ', 'KK', 'EK', 'TK', 'TJ', 'KM', 'MK', 'KB', 'YS']
@@ -68,14 +69,14 @@ function literalProperties(object) {
 }
 
 function visibility(value) {
-  if (ts.isStringLiteralLike(value)) return false
+  if (ts.isStringLiteralLikeNode(value)) return false
 
   const entries = literalProperties(value)
   if (!entries) return
 
   const fields = new Map(entries)
   if (fields.size !== entries.length) return
-  if (!fields.has('category') || !ts.isStringLiteralLike(fields.get('category'))) return
+  if (!fields.has('category') || !ts.isStringLiteralLikeNode(fields.get('category'))) return
   if (fields.size > (fields.has('public') ? 2 : 1)) return
 
   const flag = fields.get('public')
@@ -85,7 +86,7 @@ function visibility(value) {
 
 function checkRegistry({ call, namespace, reasons, report }) {
   const [prefix, definitions] = call.arguments
-  if (call.arguments.length !== 2 || !ts.isStringLiteralLike(prefix)) {
+  if (call.arguments.length !== 2 || !ts.isStringLiteralLikeNode(prefix)) {
     return report(call, 'defineErrors arguments must be literal')
   }
 
@@ -114,8 +115,7 @@ function embeddedCodes(text) {
   return text.replace(/\\[^\r\n]/g, '  ').matchAll(EMBEDDED)
 }
 
-function scanTypeScript({ path, text, namespace, reasons }) {
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest)
+function scanTypeScript({ path, source, namespace, reasons }) {
   const registry = basename(path) === 'error-registry.ts'
 
   function report(node, message) {
@@ -129,7 +129,7 @@ function scanTypeScript({ path, text, namespace, reasons }) {
     }
 
     if (
-      ts.isStringLiteralLike(node) ||
+      ts.isStringLiteralLikeNode(node) ||
       ts.isTemplateLiteralToken(node) ||
       ts.isRegularExpressionLiteral(node)
     ) {
@@ -164,7 +164,7 @@ function scanTypeScript({ path, text, namespace, reasons }) {
       }
     }
 
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
 
   visit(source)
@@ -222,16 +222,25 @@ function run(command, root) {
     maxBuffer: 64 * 1024 * 1024,
   })
 
-  for (const file of files.split('\0')) {
-    if (!SOURCE.test(file) && !config.extraSources?.some((glob) => matchesGlob(file, glob)))
-      continue
+  let api
+  try {
+    for (const file of files.split('\0')) {
+      if (!SOURCE.test(file) && !config.extraSources?.some((glob) => matchesGlob(file, glob)))
+        continue
 
-    const fullPath = join(root, file)
-    if (!lstatSync(fullPath, { throwIfNoEntry: false })?.isFile()) continue
+      const fullPath = join(root, file)
+      if (!lstatSync(fullPath, { throwIfNoEntry: false })?.isFile()) continue
 
-    const text = readFileSync(fullPath, 'utf8')
-    if (file.endsWith('.rs')) scanRust(file, text)
-    else scanTypeScript({ path: file, text, namespace: config.namespace, reasons })
+      const text = readFileSync(fullPath, 'utf8')
+      if (file.endsWith('.rs')) scanRust(file, text)
+      else {
+        api ??= new API()
+        const { sourceFile } = api.createSourceFile(resolve(fullPath), text)
+        scanTypeScript({ path: file, source: sourceFile, namespace: config.namespace, reasons })
+      }
+    }
+  } finally {
+    api?.close()
   }
 
   if (process.exitCode) return
