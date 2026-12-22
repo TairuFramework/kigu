@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, join, matchesGlob } from 'node:path'
 import { parseArgs } from 'node:util'
 import ts from 'typescript'
 
 const CONFIG = 'error-codes.json'
 const NAMESPACES = ['SZ', 'HZ', 'KK', 'EK', 'TK', 'TJ', 'KM', 'MK', 'KB', 'YS']
 const PREFIX = `(?:${NAMESPACES.join('|')})[0-9]{2}`
-const CODE = `${PREFIX}(?::[A-Z0-9_]*)?`
-const LITERAL = new RegExp(`^${CODE}$`)
-const HEAD = new RegExp(`^${PREFIX}(?=:|$)`)
-const RUST_CODE = new RegExp(`"(${CODE})"`, 'g')
+const LITERAL = new RegExp(`^${PREFIX}$`)
+const EMBEDDED = new RegExp(`(?<![\\p{L}\\p{N}])${PREFIX}(?![\\p{L}\\p{N}])`, 'gu')
+const RUST_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'"'|r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"/g
 const SOURCE = /^(?:(?:packages|apps)\/[^/]+\/src\/.+\.tsx?|crates\/[^/]+\/src\/.+\.rs)$/
 
 function validReason(reason) {
@@ -38,6 +37,14 @@ function readConfig(path) {
 
   if (!Array.isArray(config.public) || !config.public.every(validReason)) {
     return fail(`${CONFIG}:1`, 'expected public to be an array of UPPER_SNAKE reasons')
+  }
+
+  if (
+    config.extraSources !== undefined &&
+    (!Array.isArray(config.extraSources) ||
+      !config.extraSources.every((glob) => typeof glob === 'string'))
+  ) {
+    return fail(`${CONFIG}:1`, 'expected extraSources to be an array of globs')
   }
 
   return config
@@ -112,19 +119,23 @@ function scanTypeScript({ path, text, namespace, reasons }) {
   }
 
   function checkLiteral(node) {
-    if (ts.isTemplateHead(node)) {
-      const match = HEAD.exec(node.text)
-      if (match) report(node, `literal error code ${match[0]}`)
-      return
+    if (ts.isIdentifier(node) && LITERAL.test(node.text)) {
+      report(node, `literal error code ${node.text}`)
     }
 
-    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && LITERAL.test(node.text)) {
-      report(node, `literal error code ${node.text}`)
+    if (
+      ts.isStringLiteralLike(node) ||
+      ts.isTemplateLiteralToken(node) ||
+      ts.isRegularExpressionLiteral(node)
+    ) {
+      for (const [code] of node.text.matchAll(EMBEDDED)) {
+        report(node, `literal error code ${code}`)
+      }
     }
   }
 
   function visit(node) {
-    if (!registry) checkLiteral(node)
+    checkLiteral(node)
 
     if (
       ts.isImportSpecifier(node) &&
@@ -138,8 +149,13 @@ function scanTypeScript({ path, text, namespace, reasons }) {
       const target = node.expression
       const name = ts.isPropertyAccessExpression(target) ? target.name : target
       if (ts.isIdentifier(name) && name.text === 'defineErrors') {
-        if (registry) checkRegistry({ call: node, namespace, reasons, report })
-        else report(node, 'defineErrors outside error-registry.ts')
+        if (registry) {
+          checkRegistry({ call: node, namespace, reasons, report })
+          visit(target)
+          node.typeArguments?.forEach(visit)
+          return
+        }
+        report(node, 'defineErrors outside error-registry.ts')
       }
     }
 
@@ -152,9 +168,12 @@ function scanTypeScript({ path, text, namespace, reasons }) {
 function scanRust(path, text) {
   if (basename(path) === 'error_registry.rs') return
 
-  for (const [index, line] of text.split('\n').entries()) {
-    for (const [, value] of line.matchAll(RUST_CODE)) {
-      fail(`${path}:${index + 1}`, `literal error code ${value}`)
+  for (const token of text.matchAll(RUST_TOKEN)) {
+    if (token[0].startsWith('/')) continue
+
+    for (const match of token[0].matchAll(EMBEDDED)) {
+      const line = text.slice(0, token.index + match.index).split('\n').length
+      fail(`${path}:${line}`, `literal error code ${match[0]}`)
     }
   }
 }
@@ -174,14 +193,15 @@ function run(command, root) {
   if (!config) return
 
   const reasons = new Map()
-  const files = execFileSync('git', ['ls-files', '-z', '--', 'packages', 'apps', 'crates'], {
+  const files = execFileSync('git', ['ls-files', '-z'], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   })
 
   for (const file of files.split('\0')) {
-    if (!SOURCE.test(file)) continue
+    if (!SOURCE.test(file) && !config.extraSources?.some((glob) => matchesGlob(file, glob)))
+      continue
 
     const fullPath = join(root, file)
     if (!lstatSync(fullPath, { throwIfNoEntry: false })?.isFile()) continue

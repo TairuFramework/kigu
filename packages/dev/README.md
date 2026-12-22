@@ -128,7 +128,12 @@ export const E = defineErrors('EK', {
 Run `kigu-check-error-codes check [--root dir]` to check tracked source files.
 The command scans TypeScript and TSX under `packages/*/src` and `apps/*/src`, and Rust under `crates/*/src`.
 It rejects duplicate reasons, namespace mismatches and changes to the public list.
-Only `error-registry.ts` and `error_registry.rs` may contain literal codes or `CODE:REASON` strings.
+The optional `extraSources` array adds globs such as `studio/src/**/*.ts` and `packages/native-core/rust/**/*.rs`.
+The guard checks whole codes in strings, templates and regular expressions, plus exact identifiers in TypeScript.
+Only `defineErrors` arguments in `error-registry.ts` and Rust literals in `error_registry.rs` may contain codes.
+
+The guard rejects `as const` and `satisfies` on registry arguments and rejects renamed imports.
+It cannot follow aliases of `defineErrors`, reconstruct codes from concatenation or `split`, or detect namespace-only checks.
 
 After an intentional visibility change, run `kigu-check-error-codes update [--root dir]`.
 Review the sorted list before committing because peers can see public reasons.

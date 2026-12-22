@@ -135,8 +135,8 @@ test('allows registry literals, unrelated strings and untracked files', () => {
   const root = repo({
     'error-codes.json': config([]),
     'crates/a/src/deep/error_registry.rs': 'const C: &str = "KB04";',
-    'packages/a/src/error-registry.ts': "const code = 'EK01'",
-    'packages/a/src/x.ts': "const values = ['XX02', 'DENIED', 'EK023']",
+    'packages/a/src/error-registry.ts': registry("EK01: 'internal'"),
+    'packages/a/src/x.ts': "const values = ['XX02', 'DENIED', 'EK023', 'AEK02', 'EK02z']",
   })
   put(root, { path: 'apps/a/src/x.ts', text: "'EK02'" })
   expect(run(root, 'check').status).toBe(0)
@@ -206,4 +206,44 @@ test.each(['x.ts', 'error-registry.ts'])('rejects a renamed defineErrors import 
   const result = run(root, 'check')
   expect(result.status).toBe(1)
   expect(result.err).toContain('do not rename defineErrors')
+})
+
+test('checks embedded codes across source globs and registry statements', () => {
+  const expression = 'x'
+  const root = repo({
+    'error-codes.json': JSON.stringify({
+      namespace: 'EK',
+      public: [],
+      extraSources: ['studio/src/**/*.ts', 'packages/native-core/rust/**/*.rs'],
+    }),
+    'studio/src/view.ts': "const text = 'failed (EK01)'",
+    'packages/native-core/rust/lib.rs': 'let text = r#"failure\n_EK02!"#;',
+    'packages/a/src/error-registry.ts': "const code = 'EK03'",
+    'apps/b/src/x.ts': `const value = \`a EK04 \${${expression}} EK05 \${y} EK06\`\nconst re = /^(EK07|EK08)$/`,
+  })
+
+  const result = run(root, 'check')
+
+  expect(result.err.match(/EK\d\d/g)?.sort()).toEqual([
+    'EK01',
+    'EK02',
+    'EK03',
+    'EK04',
+    'EK05',
+    'EK06',
+    'EK07',
+    'EK08',
+  ])
+})
+
+test('checks codes outside the registry value arguments', () => {
+  const root = repo({
+    'error-codes.json': config([]),
+    'packages/a/src/error-registry.ts':
+      "defineErrors<{ EK07: 'limited' }>('EK', { EK07: 'limited' })",
+  })
+
+  expect(run(root, 'check').err).toBe(
+    'packages/a/src/error-registry.ts:1 literal error code EK07\n',
+  )
 })

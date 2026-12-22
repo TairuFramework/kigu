@@ -216,7 +216,8 @@ Kigu and Sakui have no namespace.
 Call `defineErrors` only in `error-registry.ts`.
 Use a literal namespace and a literal object of reasons.
 Give each reason a unique `UPPER_SNAKE` name within its namespace, up to 59 characters.
-Keep literal codes in `error-registry.ts` or Rust's `error_registry.rs`.
+Keep literal codes inside `defineErrors` arguments in `error-registry.ts`.
+In Rust, keep literal codes in `error_registry.rs`.
 
 Choose one of three checks.
 
@@ -230,6 +231,8 @@ Never check the namespace alone.
 WARNING -- never branch on `message`. Its text can change.
 
 WARNING -- review every addition to `public` in `error-codes.json` because public reasons are visible to peers.
+Pass registry parameters directly to `super` to preserve visibility.
+Spreading or serialising the parameters drops the public marker.
 Never mark an error rebuilt from a peer as public.
 
 ---
