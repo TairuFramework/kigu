@@ -165,6 +165,8 @@ test.each([
 test.each([
   [`if c == '"' { "KB07" }`, 1],
   ['let s = "first\nsecond"; let code = "KB07";', 2],
+  [String.raw`if c == '\"' { "KB07" }`, 1],
+  [`fn code<'a>() -> &'a str { "KB07" }`, 1],
   ['let code = "KB07:";', 1],
 ])('finds a Rust code in %s', (source, line) => {
   const root = repo({ 'error-codes.json': config([]), 'crates/a/src/lib.rs': source })
@@ -173,10 +175,20 @@ test.each([
   expect(result.err).toContain(`crates/a/src/lib.rs:${line} literal error code KB07`)
 })
 
-test.each([2, 40, 41])('update matches Biome for reasons of length %i', (length) => {
+test.each([
+  [2],
+  [40],
+  [41],
+  [40, ['studio/[ab]/**/*.ts', 'native/**/*.rs']],
+  [2, ['studio/**/*.ts', 'a'.repeat(90)]],
+])('update matches Biome for reasons of length %i and extraSources %j', (length, extraSources) => {
   const reasons = ['A'.repeat(length), 'B'.repeat(length)]
   const root = repo({
-    'error-codes.json': config([]),
+    'error-codes.json': JSON.stringify({
+      namespace: 'EK',
+      public: [],
+      extraSources,
+    }),
     'packages/a/src/error-registry.ts': registry(
       reasons.map((name) => `${name}: { category: 'denied', public: true }`).join(', '),
     ),
@@ -246,4 +258,43 @@ test('checks codes outside the registry value arguments', () => {
   expect(run(root, 'check').err).toBe(
     'packages/a/src/error-registry.ts:1 literal error code EK07\n',
   )
+})
+
+test('finds whole codes after TypeScript escapes', () => {
+  const root = repo({
+    'error-codes.json': config([]),
+    'packages/a/src/x.ts': String.raw`const re = /\bEK01\b/
+const other = new RegExp('\\bEK07\\b')
+const ignored = /\bXEK01|\bEK011/`,
+  })
+
+  expect(run(root, 'check').err.trim().split('\n')).toEqual([
+    'packages/a/src/x.ts:1 literal error code EK01',
+    'packages/a/src/x.ts:2 literal error code EK07',
+  ])
+})
+
+test('finds whole codes after Rust escapes and preserves line numbers', () => {
+  const root = repo({
+    'error-codes.json': config([]),
+    'crates/a/src/lib.rs': String.raw`let a = "failed\nEK01";
+let b = r"\bEK02\b";
+let c = "XEK01 EK011\
+EK03";`,
+  })
+
+  expect(run(root, 'check').err.trim().split('\n')).toEqual([
+    'crates/a/src/lib.rs:1 literal error code EK01',
+    'crates/a/src/lib.rs:2 literal error code EK02',
+    'crates/a/src/lib.rs:4 literal error code EK03',
+  ])
+})
+
+test('skips nested Rust comments until the outer comment closes', () => {
+  const root = repo({
+    'error-codes.json': config([]),
+    'crates/a/src/lib.rs': '/* /* inner */ "EK01" */ let s = "EK02";',
+  })
+
+  expect(run(root, 'check').err).toBe('crates/a/src/lib.rs:1 literal error code EK02\n')
 })

@@ -10,7 +10,8 @@ const NAMESPACES = ['SZ', 'HZ', 'KK', 'EK', 'TK', 'TJ', 'KM', 'MK', 'KB', 'YS']
 const PREFIX = `(?:${NAMESPACES.join('|')})[0-9]{2}`
 const LITERAL = new RegExp(`^${PREFIX}$`)
 const EMBEDDED = new RegExp(`(?<![\\p{L}\\p{N}])${PREFIX}(?![\\p{L}\\p{N}])`, 'gu')
-const RUST_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'"'|r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"/g
+const RUST_TOKEN =
+  /\/\/[^\n]*|\/\*|'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|.)|[^'\\\r\n])'|r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"/gu
 const SOURCE = /^(?:(?:packages|apps)\/[^/]+\/src\/.+\.tsx?|crates\/[^/]+\/src\/.+\.rs)$/
 
 function validReason(reason) {
@@ -109,6 +110,10 @@ function checkRegistry({ call, namespace, reasons, report }) {
   }
 }
 
+function embeddedCodes(text) {
+  return text.replace(/\\[^\r\n]/g, '  ').matchAll(EMBEDDED)
+}
+
 function scanTypeScript({ path, text, namespace, reasons }) {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest)
   const registry = basename(path) === 'error-registry.ts'
@@ -128,7 +133,7 @@ function scanTypeScript({ path, text, namespace, reasons }) {
       ts.isTemplateLiteralToken(node) ||
       ts.isRegularExpressionLiteral(node)
     ) {
-      for (const [code] of node.text.matchAll(EMBEDDED)) {
+      for (const [code] of embeddedCodes(node.text)) {
         report(node, `literal error code ${code}`)
       }
     }
@@ -168,10 +173,24 @@ function scanTypeScript({ path, text, namespace, reasons }) {
 function scanRust(path, text) {
   if (basename(path) === 'error_registry.rs') return
 
-  for (const token of text.matchAll(RUST_TOKEN)) {
-    if (token[0].startsWith('/')) continue
+  const tokens = new RegExp(RUST_TOKEN)
+  const delimiters = /\/\*|\*\//g
+  for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
+    if (token[0] === '/*') {
+      delimiters.lastIndex = tokens.lastIndex
+      let depth = 1
+      while (depth > 0) {
+        const delimiter = delimiters.exec(text)
+        if (!delimiter) return
+        depth += delimiter[0] === '/*' ? 1 : -1
+      }
+      tokens.lastIndex = delimiters.lastIndex
+      continue
+    }
 
-    for (const match of token[0].matchAll(EMBEDDED)) {
+    if (token[0].startsWith('/') || token[0].startsWith("'")) continue
+
+    for (const match of embeddedCodes(token[0])) {
       const line = text.slice(0, token.index + match.index).split('\n').length
       fail(`${path}:${line}`, `literal error code ${match[0]}`)
     }
@@ -179,12 +198,16 @@ function scanRust(path, text) {
 }
 
 function formatConfig(config, list) {
-  const json = JSON.stringify({ ...config, public: list }, null, 2)
-  const inline = `  "public": [${list.map((reason) => JSON.stringify(reason)).join(', ')}]`
-  return json.replace(/^ {2}"public": \[[^\]]*\],?/m, (block) => {
-    const line = block.endsWith(',') ? `${inline},` : inline
-    return line.length <= 100 ? line : block
-  })
+  const updated = { ...config, public: list }
+  const json = JSON.stringify(updated, null, 2)
+  return json.replace(
+    /^ {2}"(public|extraSources)": \[\n(?: {4}.*\n)+ {2}\](,?)/gm,
+    (block, key, comma) => {
+      const values = updated[key].map((value) => JSON.stringify(value)).join(', ')
+      const line = `  "${key}": [${values}]${comma}`
+      return line.length <= 100 ? line : block
+    },
+  )
 }
 
 function run(command, root) {
