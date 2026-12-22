@@ -1,6 +1,6 @@
 {
   "name": "@kigu/dev",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Shared dev toolchain preset",
   "repository": {
     "type": "git",
@@ -31,7 +31,6 @@
     "@swc/cli": "catalog:",
     "@swc/core": "catalog:",
     "@types/node": "catalog:",
-    "@typescript/typescript6": "^6.0.2",
     "@vitest/ui": "catalog:",
     "del-cli": "catalog:",
     "tsx": "catalog:",

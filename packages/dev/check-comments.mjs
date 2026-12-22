@@ -2,18 +2,35 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { extname, isAbsolute, join, matchesGlob, relative, resolve } from 'node:path'
-import ts from '@typescript/typescript6'
+import {
+  createScanner,
+  isJsxExpression,
+  SyntaxKind as K,
+  LanguageVariant,
+  ScriptTarget,
+} from 'typescript/ast'
+import { API } from 'typescript/sync'
 
 const JS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
 const OTHER = new Set(['.rs', '.swift', '.kt', '.kts', '.java', '.css'])
-const K = ts.SyntaxKind
+const api = new API()
 const JS_ALLOW =
   /biome-ignore(?:-all|-start|-end)?\b|@ts-(?:expect-error|ignore|nocheck|check)\b|^\/\/\/\s*<(?:reference|amd-module)\b|[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@jsx(?:ImportSource|Runtime|Frag)?\b|(?:istanbul|c8|v8)\s+ignore\b|@?vite-ignore\b|webpack[A-Z]\w*\s*:|eslint-disable[\w-]*|prettier-ignore\b|^\/\*\s*(?:GraphQL|graphql|gql|sql|SQL|html|css)\s*\*\/$|@(?:vitest|jest)-environment\b|@(?:license|preserve)\b|^\/\*!/
 const RUST_DOC_ALLOW =
   /```|(?:^|\n)[\t ]*(?:\/\/[!/]|\*)?[\t ]*#[\t ]+(?:Safety|Panics|Errors)[\t ]*(?:#+[\t ]*)?(?:\*\/)?\r?$/m
 
 function parseJS(path, text) {
-  return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
+  return api.createSourceFile(resolve(path), text).sourceFile
+}
+
+function countParseErrors(path, text) {
+  const emittablePath = path.replace(/\.d(?:\.[^./]+)?(\.[cm]?ts)$/, '$1')
+  const options = {
+    fileName: resolve(emittablePath),
+    compilerOptions: { target: ScriptTarget.ESNext },
+    reportDiagnostics: true,
+  }
+  return api.transpileModule(text, options).diagnostics?.length ?? 0
 }
 
 function scanJS(path, text) {
@@ -37,37 +54,36 @@ function scanJS(path, text) {
         node,
       )
     }
-    if (ts.isJsxExpression(node) && !node.expression)
+    if (isJsxExpression(node) && !node.expression)
       containers.push({ start: node.getStart(source), end: node.end })
     for (const child of node.getChildren(source)) visit(child)
   }
   visit(source)
-  const scanner = ts.createScanner(
-    ts.ScriptTarget.Latest,
+  const scanner = createScanner(
     false,
-    /\.[jt]sx$/.test(path) ? ts.LanguageVariant.JSX : ts.LanguageVariant.Standard,
+    /\.[jt]sx$/.test(path) ? LanguageVariant.JSX : LanguageVariant.Standard,
     text,
   )
   const comments = []
-  while (scanner.getTextPos() < text.length) {
-    const before = scanner.getTextPos()
+  while (scanner.getTokenEnd() < text.length) {
+    const before = scanner.getTokenEnd()
     const special = specials.get(before)
     if (special?.kind === K.JsxText || special?.kind === K.JsxTextAllWhiteSpaces) {
-      scanner.setTextPos(special.end)
+      scanner.resetTokenState(special.end)
       continue
     }
     let token = scanner.scan()
-    const start = scanner.getTokenPos()
+    const start = scanner.getTokenStart()
     const node = specials.get(start)
     if (node?.kind === K.RegularExpressionLiteral) token = scanner.reScanSlashToken()
     if (node?.kind === K.TemplateMiddle || node?.kind === K.TemplateTail)
       token = scanner.reScanTemplateToken(false)
     if (token === K.SingleLineCommentTrivia || token === K.MultiLineCommentTrivia) {
-      comments.push({ start, end: scanner.getTextPos() })
+      comments.push({ start, end: scanner.getTokenEnd() })
     }
-    if (scanner.getTextPos() <= before) throw new Error(`${path}: scanner made no progress`)
+    if (scanner.getTokenEnd() <= before) throw new Error(`${path}: scanner made no progress`)
   }
-  return { comments, containers, diagnostics: source.parseDiagnostics.length }
+  return { comments, containers }
 }
 
 function scanOther(extension, text) {
@@ -416,10 +432,14 @@ function main() {
     files[path] = { comments, lines: Math.max(0, lineCount(text) - lineCount(output)) }
     if (args.command === 'strip') {
       const rescanned = scan(path, output, extraAllow)
-      if (JS.has(extname(path)) && rescanned.diagnostics > result.diagnostics)
-        throw new Error(
-          `${path}: stripping increases TypeScript parse diagnostics (${result.diagnostics} to ${rescanned.diagnostics}); file unchanged`,
-        )
+      if (JS.has(extname(path))) {
+        const errorsBefore = countParseErrors(path, text)
+        const errorsAfter = countParseErrors(path, output)
+        if (errorsAfter > errorsBefore)
+          throw new Error(
+            `${path}: stripping increases TypeScript parse diagnostics (${errorsBefore} to ${errorsAfter}); file unchanged`,
+          )
+      }
       if (rescanned.comments.some((comment) => !comment.allowed))
         throw new Error(`${path}: comments remain after stripping; file unchanged`)
       pending.push({ absolute, output })
@@ -485,4 +505,6 @@ try {
 } catch (error) {
   console.error(error.message)
   process.exitCode = 1
+} finally {
+  api.close()
 }
