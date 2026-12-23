@@ -117,3 +117,34 @@ Wire the ratchet through a `check:comments` script running `kigu-check-comments 
 Enable `comments-check: true` on the Kigu reusable build-test workflow, or add a step to an existing CI job.
 Never create a new workflow file for this check.
 Consumers need a published `@kigu/dev` version that ships the `kigu-check-comments` bin.
+
+## Error codes
+
+Create `error-codes.json` at the repo root with the repo namespace and a sorted list of public reasons.
+
+```json
+{ "namespace": "EK", "public": ["ACCESS_DENIED"] }
+```
+
+Declare reasons in `error-registry.ts` with literal arguments.
+
+```ts
+export const E = defineErrors('EK', {
+  ACCESS_DENIED: { category: 'denied', public: true },
+  FAILED: 'internal',
+})
+```
+
+Run `kigu-check-error-codes check [--root dir]` to check tracked source files.
+The command scans TypeScript and TSX under `packages/*/src` and `apps/*/src`, and Rust under `crates/*/src`.
+It rejects duplicate reasons, namespace mismatches and changes to the public list.
+The optional `extraSources` array adds globs such as `studio/src/**/*.ts` and `packages/native-core/rust/**/*.rs`.
+The guard checks whole codes in strings, templates and regular expressions, plus exact identifiers in TypeScript.
+Only `defineErrors` arguments in `error-registry.ts` and Rust literals in `error_registry.rs` may contain codes.
+
+The guard rejects `as const` and `satisfies` on registry arguments and rejects renamed imports.
+It cannot follow aliases of `defineErrors`, reconstruct codes from concatenation or `split`, or detect namespace-only checks.
+
+After an intentional visibility change, run `kigu-check-error-codes update [--root dir]`.
+Review the sorted list before committing because peers can see public reasons.
+Enable `error-codes-check: true` in the reusable build-test workflow to run the check in CI.
