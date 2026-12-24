@@ -205,6 +205,18 @@ test('passes findings through and adds its own in the order of files and lines',
   ])
 })
 
+test('does not call a kigu-allow unneeded in a file whose results were not checked', () => {
+  const root = project({
+    'a.ts': lines(ALLOW, 'a()', '// kigu-allow'),
+    'b.ts': lines(ALLOW, 'b()'),
+  })
+  const files = [join(root, 'a.ts'), join(root, 'b.ts')]
+  expect(applyExceptions({ root, files, checked: [files[1]], findings: [], unused: [] })).toEqual([
+    exception(3, ALLOW_FORM),
+    exception(1, UNNEEDED, 'b.ts'),
+  ])
+})
+
 test('names files from a root that is a symbolic link', () => {
   const real = project({ 'src/a.ts': lines(ALLOW, 'a()') })
   const root = join(temporaryFolder(), 'linked')
@@ -280,4 +292,92 @@ test('matches the lines of oxlint after emoji and Windows line endings', async (
   expect(applyExceptions({ root, files, findings, unused })).toEqual([
     exception(5, UNNEEDED, 'src/a.ts'),
   ])
+})
+
+describe('JSX attribute strings', () => {
+  const after = (start) => lines(...start, 'load()')
+  const cases = {
+    'a string over two lines before a line comment': lines(
+      'const a = <a className="a',
+      '  b" />; load() // oxlint-disable-line',
+    ),
+    'a string over two lines before a block comment': after([
+      'const a = <div title="first',
+      ' second" /* oxlint-disable */ />',
+    ]),
+    'a single quoted string over two lines': after([
+      "const a = <div title='first",
+      " second' /* oxlint-disable */ />",
+    ]),
+    'a backslash at the end': after(['const a = <div title="\\" /* oxlint-disable */ />']),
+    'a backslash before a backtick': after([
+      'const a = <div title="\\" data-x="`" />',
+      '/* oxlint-disable */',
+    ]),
+    'nested JSX': after(['const a = <p><div title="\\" /* oxlint-disable */ />text</p>']),
+    'JSX in braces': after([
+      'const a = <p>{[1].map(() => <div key="\\" /* oxlint-disable */ />)}</p>',
+    ]),
+    'JSX in an attribute': after([
+      'const a = <p title={<b id="\\" />} lang="\\" /* oxlint-disable */ />',
+    ]),
+  }
+
+  test.each(Object.entries(cases))('hide no directive: %s', async (_name, source) => {
+    const root = project({
+      'package.json': JSON.stringify({ type: 'module' }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true, module: 'nodenext', jsx: 'preserve', types: [] },
+        include: ['src'],
+      }),
+      'src/jsx.d.ts': lines(
+        'declare namespace JSX {',
+        '  interface IntrinsicElements {',
+        '    [name: string]: unknown',
+        '  }',
+        '}',
+        'declare function load(): Promise<void>',
+      ),
+      'src/a.tsx': source,
+    })
+    const files = [join(root, 'src/a.tsx')]
+    const { findings, unused } = await runOxlint({ root, files })
+    expect(findings).toEqual([])
+    const line = source.split('\n').findIndex((text) => text.includes('-disable')) + 1
+    expect(applyExceptions({ root, files, findings, unused })).toEqual([
+      exception(line, NAME, 'src/a.tsx'),
+    ])
+  })
+})
+
+describe('U+0085 is white space, as for oxlint', () => {
+  const Nel = '\u0085'
+
+  test.each([
+    `//${Nel}oxlint-disable-next-line ${FLOATING} because`,
+    `// oxlint-disable-next-line${Nel}${FLOATING} because`,
+    `// oxlint-disable-next-line ${FLOATING}${Nel}because`,
+    `/*${Nel}oxlint-disable-next-line ${FLOATING} */`,
+  ])('in a comment of the wrong form %#', (comment) => {
+    expect(apply(lines(comment, 'load()'))).toEqual([exception(1, form(FLOATING))])
+  })
+
+  test('before a missing name and a missing reason', () => {
+    const source = lines(
+      `//${Nel}oxlint-disable-next-line${Nel}`,
+      `${NEXT_LINE} ${FLOATING} --${Nel}`,
+    )
+    expect(apply(source)).toEqual([exception(1, NAME), exception(2, REASON)])
+  })
+
+  test('in an accepted comment', () => {
+    const source = lines(`//${Nel}oxlint-disable-next-line${Nel}${FLOATING} -- why`, 'load()')
+    expect(apply(source)).toEqual([])
+  })
+
+  test('is not a reason for kigu-allow', () => {
+    expect(apply(lines(`// kigu-allow ignored-result: ${Nel}`, 'a()'))).toEqual([
+      exception(1, ALLOW_FORM),
+    ])
+  })
 })

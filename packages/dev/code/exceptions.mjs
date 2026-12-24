@@ -27,7 +27,7 @@ function lineAt(text, offset) {
 }
 
 function readDirective(text, { start, end }) {
-  const value = text.slice(start, end)
+  const value = text.slice(start, end).replaceAll('\u0085', ' ')
   const body = value.startsWith('//') ? value.slice(2) : value.slice(2, -2)
   const content = body.replace(/^[/*]*/, '').trim()
   const keyword = content.match(DIRECTIVE)?.[0]
@@ -83,7 +83,7 @@ function linesOfDirectives(directives) {
   return lines
 }
 
-function checkFile({ directives, findings, unusedLines, removed }) {
+function checkFile({ directives, findings, unusedLines, removed, isChecked }) {
   const taken = linesOfDirectives(directives)
   const problems = []
   for (const directive of directives) {
@@ -100,7 +100,7 @@ function checkFile({ directives, findings, unusedLines, removed }) {
         (finding) => finding.line === target && finding.rule === IGNORED && !removed.has(finding),
       )
       for (const finding of allowed) removed.add(finding)
-      if (allowed.length === 0) problems.push({ line, message: UNNEEDED })
+      if (allowed.length === 0 && isChecked) problems.push({ line, message: UNNEEDED })
     }
   }
 
@@ -115,7 +115,8 @@ function checkFile({ directives, findings, unusedLines, removed }) {
   return problems.sort((a, b) => a.line - b.line)
 }
 
-export function applyExceptions({ root, files, findings, unused }) {
+export function applyExceptions({ root, files, checked = files, findings, unused }) {
+  const known = new Set(checked)
   const realRoot = realpathSync(root)
   const removed = new Set()
   const added = []
@@ -130,6 +131,7 @@ export function applyExceptions({ root, files, findings, unused }) {
         findings: findings.filter((finding) => finding.file === file),
         unusedLines: unused.filter((entry) => entry.file === file).map((entry) => entry.line),
         removed,
+        isChecked: known.has(path),
       })
       for (const { line, message } of problems) added.push({ file, line, rule: RULE, message })
     }

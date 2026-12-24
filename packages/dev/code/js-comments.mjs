@@ -1,5 +1,11 @@
 import { resolve } from 'node:path'
-import { createScanner, isJsxExpression, SyntaxKind as K, LanguageVariant } from 'typescript/ast'
+import {
+  createScanner,
+  isJsxAttribute,
+  isJsxExpression,
+  SyntaxKind as K,
+  LanguageVariant,
+} from 'typescript/ast'
 import { API } from 'typescript/sync'
 
 let api
@@ -39,6 +45,8 @@ export function scanJS(path, text) {
         node,
       )
     }
+    if (isJsxAttribute(node) && node.initializer?.kind === K.StringLiteral)
+      specials.set(node.initializer.getStart(source), node.initializer)
     if (isJsxExpression(node) && !node.expression)
       containers.push({ start: node.getStart(source), end: node.end })
     for (const child of node.getChildren(source)) visit(child)
@@ -60,6 +68,10 @@ export function scanJS(path, text) {
     let token = scanner.scan()
     const start = scanner.getTokenStart()
     const node = specials.get(start)
+    if (node?.kind === K.StringLiteral) {
+      scanner.resetTokenState(node.end)
+      continue
+    }
     if (node?.kind === K.RegularExpressionLiteral) token = scanner.reScanSlashToken()
     if (node?.kind === K.TemplateMiddle || node?.kind === K.TemplateTail)
       token = scanner.reScanTemplateToken(false)

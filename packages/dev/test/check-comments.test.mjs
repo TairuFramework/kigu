@@ -551,3 +551,24 @@ test('kigu-check-comments counts other kigu-allow comments', () => {
   })
   expect(counts(root).total.comments).toBe(4)
 })
+
+test('comments after JSX attribute strings are found and the strings are kept', () => {
+  const sources = {
+    'lines.tsx': 'const a = <a className="a\n  b" />; load() // hidden\n',
+    'single.tsx': "const a = <div title='first\n second' /* hidden */ />\nload()\n",
+    'backslash.tsx': 'const a = <div title="\\" /* hidden */ />\nload()\n',
+    'backtick.tsx': 'const a = <div title="\\" data-x="`" />\n/* hidden */\nload()\n',
+    'nested.tsx': 'const a = <p>{[1].map(() => <b id="\\" /* hidden */ />)}</p>\n',
+    'script.js': 'const a = <div title="\\" /* hidden */ />\n',
+    'kept.tsx': 'const a = <div title="/* text */" lang="\n// text" />\n',
+  }
+  const root = repo(sources)
+  const found = counts(root)
+  expect(found.total.comments).toBe(6)
+  expect(found.files['kept.tsx']).toBeUndefined()
+  expect(run(root, 'strip').status).toBe(0)
+  expect(readFileSync(join(root, 'backslash.tsx'), 'utf8')).toBe(
+    'const a = <div title="\\"  />\nload()\n',
+  )
+  expect(readFileSync(join(root, 'kept.tsx'), 'utf8')).toBe(sources['kept.tsx'])
+})
