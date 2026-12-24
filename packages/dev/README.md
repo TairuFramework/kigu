@@ -129,9 +129,10 @@ that an exception is no longer needed, because the finding that it covers can be
 - **Values that are used in some way.** A result that is stored and never read, or that stays inside an
   array or object: `await Promise.all([saveAsync()])`. A result that is only checked for success, without
   code for the failure. `saveAsync().then(() => {}, () => {})`, `save() as unknown` and `save() && log()`.
-- **Promises in unusual places.** In the header of a `for` loop, and before a comma: `(load(), next())`.
+- **Promises in unusual places.** In the header of a `for` loop, and before a comma when the
+  value is used: `const next = (load(), 1)`.
 - **Callbacks that do not go straight to a call or an attribute.** One in an object that is stored first
-  or spread into JSX, a parameter default, a class property and a returned callback:
+  or spread into JSX, an array, a parameter default, a class property and a returned callback:
   `onX: () => void = () => save()`. A callback that is assigned later, such as `target.onDone = save`:
   only `on…` properties of the platform's own types are checked, such as `window.onload`.
   A cast hides a promise too: `on(load as () => void)`.
@@ -140,6 +141,10 @@ that an exception is no longer needed, because the finding that it covers can be
   An `async` callback of a timer when only browser types are present.
 - **Hidden type errors.** `// @ts-ignore`, `// @ts-nocheck`, and a broken import inside the declaration
   file of a dependency: what they hide has no type, so the other rules find nothing.
+
+One case is reported although it is right: a callback that only stores its result, such as
+`() => (ref.current = save())`, when it is imported or a class member. The check follows names only inside
+the file. Pass an inline function, or write an exception.
 
 ## Skills check
 
