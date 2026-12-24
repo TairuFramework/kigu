@@ -94,8 +94,8 @@ Each finding is one line with the file, line, rule and what to do. Any finding f
 
 `void load()` passes, and is right only if `load` handles its own errors. `void` does not help for
 a result, because the failure is in the value. A `Result` whose failure type is `never` may be
-dropped. An `AsyncResult` or `Execution` must always be awaited, because an
-`Execution` does not run otherwise.
+dropped. An `AsyncResult` or `Execution` must always be awaited or returned, even if it cannot
+fail: nobody knows when an `AsyncResult` ends, and an `Execution` may not run at all.
 The `kigu:conventions` skill has examples of the right code. It says when a `switch` needs a
 `default`, and what to do if the installed version has no `recover()`.
 
@@ -106,20 +106,21 @@ An oxlint configuration or ignore file in the repo changes nothing.
 Fix the code first. If it is right as it is, write a comment on the line before, with a reason:
 
 ```ts
-// oxlint-disable-next-line typescript/no-floating-promises -- <reason>
 // kigu-allow ignored-result: <reason>
+// oxlint-disable-next-line typescript/no-floating-promises -- <reason>
 ```
 
-The first form works for the three `typescript/` rules that check promises and switches, with one
-rule in each comment. The second covers every ignored result that starts on the next line.
+The `oxlint-disable-next-line` form works for the three `typescript/` rules that check promises and
+switches, with one rule in each comment. The `kigu-allow` form covers every ignored result that
+starts on the next line.
 If one line needs both, write `kigu-allow` first.
 
 These fail: a missing reason, a comment that is no longer needed, any other form for these rules
 (such as `eslint-disable` or a block comment), and a disable comment that names no rule.
 Comments about other rules are left alone. `kigu-check-comments` accepts both forms.
 
-While there are type errors, the check does not say that an exception is no longer needed, because a
-missing type can hide the finding that the exception covers.
+While there are type or project errors, or a part of the check could not run, the check does not say
+that an exception is no longer needed, because the finding that it covers can be hidden.
 
 ### What it does not find
 

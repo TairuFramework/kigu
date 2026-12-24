@@ -276,7 +276,7 @@ A `Result`, `AsyncResult` or `Execution` carries its failure in the value. `void
   - `await execution.recover(() => Result.ok(undefined))` for an `Execution`.
 - These two forms need the versions of `@sozai/result` and `@sozai/execution` with typed failures.
   In earlier versions, there is no `recover()` and `or()` takes only a value of the same type, such as `await execution.or(0)`.
-- A `Result` with the failure type `never` may be ignored. An `AsyncResult` or `Execution` always needs `await`, because an `Execution` does not run without it.
+- A `Result` with the failure type `never` may be ignored. An `AsyncResult` or `Execution` must always be awaited or returned, even if it cannot fail: nobody knows when an `AsyncResult` ends, and an `Execution` may not run at all.
 
 ```typescript
 // Correct
@@ -293,11 +293,11 @@ onClick(() => save())
 Write the comment on the line before the code, with the reason why the code is safe:
 
 ```typescript
-// oxlint-disable-next-line typescript/no-floating-promises -- <reason>
 // kigu-allow ignored-result: <reason>
+// oxlint-disable-next-line typescript/no-floating-promises -- <reason>
 ```
 
-The first form also takes `typescript/no-misused-promises` and `typescript/switch-exhaustiveness-check`, one rule per comment.
+The `oxlint` form also takes `typescript/no-misused-promises` and `typescript/switch-exhaustiveness-check`, one rule per comment.
 If one line needs both forms, write `kigu-allow` first.
 The check rejects other forms, missing reasons and comments that are no longer needed.
 

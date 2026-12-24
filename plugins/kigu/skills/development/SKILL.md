@@ -25,7 +25,7 @@ All repos use pnpm workspaces with Turbo for build orchestration.
 - `tsc` is TypeScript 7. Code that needs the compiler API imports it from `typescript/sync` and `typescript/ast`.
 
 ### Turbo graph
-- `test:types` depends on `^build:types` and on the package's own `build:types`. This way, `tsc` still checks all sources.
+- `test:types` must depend on `^build:types` and on the package's own `build:types`, so that `tsc` still checks all sources.
 - `build:types` and `build:js` exclude tests and test configs from `inputs`, so editing a test does not rebuild dependents.
 
 ### Standard scripts
