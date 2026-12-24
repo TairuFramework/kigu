@@ -450,6 +450,293 @@ declare function optional(value: Optional): void
     })
   })
 
+  describe('which overload is called', () => {
+    const start = `${NEXT}declare function onSave(cb: (action: 'save') => void): void
+declare function onString(cb: (value: string) => void): void
+declare function onList(cb: (list: Array<string>) => void): void
+declare function onAny(cb: (value: any) => void): void
+declare function onNumber(cb: (value: number) => void): void
+declare function onPair(cb: (a: string, b: number) => void): void
+declare function literalLoses(action: string): void
+declare function literalLoses(action: 'save'): R
+declare function literalSafe(action: string): R
+declare function literalSafe(action: 'save'): void
+declare function listLoses<T>(list: Array<T>): R
+declare function listLoses(value: number): void
+declare function listSafe<T>(list: Array<T>): void
+declare function listSafe(value: Array<string>): R
+declare function numbers<T extends number>(list: Array<T>): R
+declare function numbers(value: Array<string>): void
+declare function valueLoses<T>(value: T): R
+declare function valueLoses(value: string): void
+declare function moreArguments(a: string): void
+declare function moreArguments(a: string, b: number): R
+declare function anyFirst(value: string): R
+declare function anyFirst(value: number): void
+declare function unclear<T>(value: { [key: string]: T }): void
+declare function unclear<T>(value: Partial<Record<string, T>>): R
+declare function onRecord(cb: (value: { a: 1 }) => void): void
+declare function certain<T>(value: { [key: string]: T }): R
+declare function certain<T>(value: Partial<Record<string, T>>): R
+declare function pair<T>(a: T, b: T): R
+declare function pair(a: string, b: number): void
+`
+
+    test('decides like a call', () => {
+      const reported = [
+        'onSave(literalLoses)',
+        'onString(literalSafe)',
+        'onList(listLoses)',
+        'onString(valueLoses)',
+        'onPair(moreArguments)',
+        'onAny(anyFirst)',
+        'onRecord(certain)',
+      ]
+      const accepted = [
+        'onSave(literalSafe)',
+        'onString(literalLoses)',
+        'onNumber(listLoses)',
+        'onList(listSafe)',
+        'onList(numbers)',
+        'onString(moreArguments)',
+        'onRecord(unclear)',
+        'onPair(pair)',
+      ]
+      expect(linesOf(start, [...reported, ...accepted])).toEqual(reported)
+    })
+  })
+
+  describe('satisfies and casts', () => {
+    test('takes the expected type from the place of use', () => {
+      const start = `${NEXT}declare function options(options: { go: () => void }): void
+declare function nested(options: { inner: { go: () => void } }): void
+declare function list(options: Array<{ go: () => void }>): void
+`
+      const reported = [
+        'on(save satisfies typeof save)',
+        'on((save satisfies () => R)!)',
+        'on((ok ? save : () => {}) satisfies () => unknown)',
+        'on(save as () => void)',
+        'on((() => save()) as () => void)',
+        'const run: () => void = save satisfies () => R',
+        'options({ go: save } satisfies { go: () => R })',
+        'options({ go() { return save() } } satisfies { go: () => R })',
+        'nested({ inner: { go: save } } satisfies { inner: { go: () => R } })',
+        'list([{ go: save }] satisfies Array<{ go: () => R }>)',
+      ]
+      const accepted = [
+        'const kept: () => R = save satisfies () => void',
+        'const all = { save } satisfies Record<string, () => void>',
+        'const methods = { go() { return save() } } satisfies Record<string, () => void>',
+        'const inner = { inner: { go: save } } satisfies { inner: { go: () => void } }',
+        'const many = [{ go: save }] satisfies Array<{ go: () => void }>',
+        'on(save as unknown as () => void)',
+        'on(() => (held as Promise<R>).catch(() => {}))',
+      ]
+      expect(linesOf(start, [...reported, ...accepted])).toEqual(reported)
+    })
+  })
+
+  describe('callbacks with a name', () => {
+    const react = (name) => ({
+      [`node_modules/${name}/package.json`]: `{"name":"${name}","version":"1.0.0","types":"index.d.ts"}`,
+      [`node_modules/${name}/index.d.ts`]:
+        'export declare function useCallback<T extends Function>(callback: T, deps: Array<unknown>): T\n',
+    })
+
+    test('follows a constant or a function to its body', () => {
+      const start = `${NEXT}let last: R | undefined
+const keep = () => (last = save())
+const alias = keep
+const either = ok ? keep : () => {}
+function keepToo() { return (last = save()) }
+const lose = () => save()
+const loseAlias = lose
+const loseEither = ok ? keep : lose
+function loseToo() { return save() }
+let changed = () => (last = save())
+const loop: () => R = () => loop()
+declare function options(options: { keep?: () => void; lose?: () => void }): void
+`
+      const reported = [
+        'on(lose)',
+        'on(loseAlias)',
+        'on(loseEither)',
+        'on(loseToo)',
+        'on(changed)',
+        'on(loop)',
+        'options({ lose })',
+      ]
+      const accepted = [
+        'on(keep)',
+        'on(alias)',
+        'on(either)',
+        'on(keepToo)',
+        'on(keep satisfies () => R)',
+        'options({ keep })',
+        'options({ keep: keep })',
+      ]
+      expect(linesOf(start, [...reported, ...accepted])).toEqual(reported)
+    })
+
+    test.each([
+      ['react', true],
+      ['@types/react', true],
+      ['other', false],
+    ])('looks through useCallback of %s: %s', (name, follows) => {
+      const from = name.replace('@types/', '')
+      const code = `import * as React from '${from}'
+import { useCallback as remember } from '${from}'
+let last: R | undefined
+const keep = remember(() => (last = save()), [])
+on(keep)
+on(React.useCallback(() => (last = save()), []))
+on(remember(() => save(), []))
+`
+      const root = sources({ ...react(name), 'src/a.ts': `${NEXT}${code}` }, { sozai: 'next' })
+      compiles(root)
+      const first = NEXT.split('\n').length
+      const lines = checkFiles(root, ['src/a.ts']).map(({ line }) => line - first)
+      expect(lines).toEqual(follows ? [6] : [4, 5, 6])
+    })
+  })
+
+  describe('computed names', () => {
+    test('finds lost results in computed members', () => {
+      const start = `${NEXT}const key = 'onDone'
+declare const name: string
+declare function options(options: { onDone: () => void }): void
+declare function results(options: { onDone: () => R }): void
+declare function handlers(options: Record<string, () => void>): void
+declare function message(value: { type: 'a'; onDone: () => void } | { type: 'b'; onDone: () => R }): void
+`
+      const reported = [
+        'const one: Disposable = { [Symbol.dispose]() { return save() } }',
+        'const two: Disposable = { [Symbol.dispose]: save }',
+        'options({ [key]() { return save() } })',
+        "options({ ['onDone']() { return save() } })",
+        'handlers({ [name]() { return save() } })',
+        "message({ ['type']: 'a', [key]() { return save() } })",
+        'options({ [key]: save } satisfies { onDone: () => R })',
+      ]
+      const accepted = [
+        'results({ [key]() { return save() } })',
+        "message({ ['type']: 'b', [key]() { return save() } })",
+        'const three: Disposable = { [Symbol.dispose]() {} }',
+        'const four: { [Symbol.dispose](): R } = { [Symbol.dispose]() { return save() } }',
+      ]
+      expect(linesOf(start, [...reported, ...accepted])).toEqual(reported)
+    })
+
+    test('finds a lost result in an asynchronous dispose', () => {
+      const start = `${NEXT}declare function use(value: { [Symbol.asyncDispose]: () => void }): void\n`
+      expect(
+        linesOf(start, ['use({ async [Symbol.asyncDispose]() { return save() } })']),
+      ).toHaveLength(1)
+    })
+  })
+
+  describe('subclasses', () => {
+    const task = `import { AsyncResult, ErrorResult, OKResult } from '@sozai/result'
+export declare class Failure<E> extends ErrorResult<E> {}
+export declare class Deep<A, B> extends Failure<B> { a: A }
+export declare class Success<V> extends OKResult<V> {}
+export declare class Task<E> extends AsyncResult<number, E> {}
+export interface Job extends Task<never> {}
+`
+    const uses = `declare function make<T>(): T
+make<Failure<string>>()
+make<Deep<never, string>>()
+make<Success<Failure<string>>>()
+make<Task<never>>()
+void make<Job>()
+make<Failure<never>>()
+make<Deep<string, never>>()
+make<Success<number>>()
+await make<Task<never>>()
+await make<Job>()
+class Circle { circle?: Circle }
+make<Circle>()
+`
+
+    test.each([
+      ['the project', { 'src/task.ts': task }, './task.js'],
+      [
+        'another package',
+        {
+          'node_modules/task/package.json': '{"name":"task","types":"index.d.ts"}',
+          'node_modules/task/index.d.ts': task,
+        },
+        'task',
+      ],
+    ])('counts subclasses declared in %s', (_, files, from) => {
+      const root = sources(
+        {
+          ...files,
+          'src/a.ts': `import type { Deep, Failure, Job, Success, Task } from '${from}'\n${uses}`,
+        },
+        { sozai: 'next' },
+      )
+      compiles(root)
+      expect(checkFiles(root, ['src/a.ts']).map(({ line }) => line)).toEqual([3, 4, 5, 6, 7])
+    })
+
+    test('counts subclasses of the published classes', () => {
+      const root = sources(
+        {
+          'src/a.ts': `import { AsyncResult, ErrorResult } from '@sozai/result'
+class Failure<E extends Error> extends ErrorResult<number, E> {}
+class Task extends AsyncResult<number, never> {}
+declare function start(): Task
+declare function safe(): Failure<never>
+new Failure(new Error())
+void start()
+await start()
+safe()
+`,
+        },
+        { sozai: 'published' },
+      )
+      compiles(root)
+      expect(checkFiles(root, ['src/a.ts']).map(({ line }) => line)).toEqual([6, 7])
+    })
+
+    test('ignores a subclass of a class with the same name elsewhere', () => {
+      expectAccepted([
+        'class Failure { error = 1 }; class ErrorResult2 extends Failure {}; new ErrorResult2()',
+      ])
+    })
+  })
+
+  describe('promise methods', () => {
+    const start = `${NEXT}declare function safe(): AsyncResult<number, never>
+declare function risky(): AsyncResult<number, 'busy'>
+declare const api: { catch(id: number): R; then(a: undefined, b: number): R }
+declare const maybe: Promise<R> | undefined
+declare function log(error: unknown): void
+declare function register(cb: () => void): void
+`
+
+    test('looks at what an awaited rejection handler gets', () => {
+      const reported = [
+        'void safe().then(undefined, log)',
+        'await risky().then(undefined, log)',
+        'await (await import("@sozai/result"), risky()).then(undefined, log)',
+        'api.catch(42)',
+        'api.then(undefined, 42)',
+      ]
+      const accepted = [
+        'await safe().then(undefined, log)',
+        'await (safe().then(undefined, log))',
+        'maybe?.catch(log)',
+        'register(() => AsyncResult)',
+        'const choose = () => ErrorResult; register(choose)',
+      ]
+      const code = start.replace('type AsyncResult', 'AsyncResult')
+      expect(linesOf(code, [...reported, ...accepted])).toEqual(reported)
+    })
+  })
+
   describe('which classes count', () => {
     const named = `export declare class ErrorResult<E> { error: E }
 export declare class AsyncResult<V> { value: V }
