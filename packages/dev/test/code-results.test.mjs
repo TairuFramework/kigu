@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, symlinkSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { findPackageJSON } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 
 import { groupByProject } from '../code/projects.mjs'
@@ -31,7 +32,9 @@ declare function safeAsync(): Promise<Result<number, never>>
 const delayed = () => lazy(saveAsync)
 `
 
-const tsconfig = (options = {}) =>
+const TYPE_ROOTS = [dirname(dirname(findPackageJSON('@types/node', import.meta.url)))]
+
+const tsconfig = ({ compilerOptions, ...options } = {}) =>
   JSON.stringify({
     compilerOptions: {
       strict: true,
@@ -40,6 +43,7 @@ const tsconfig = (options = {}) =>
       jsx: 'preserve',
       types: [],
       noEmit: true,
+      ...compilerOptions,
     },
     include: ['src'],
     ...options,
@@ -91,8 +95,14 @@ describe.each(['tsrs', 'typescript'])('with %s', (name) => {
     expect(status).toBe(0)
   }
 
-  function linesOf(start, statements, sozai = 'next') {
-    const root = sources({ 'src/a.ts': `${start}${statements.join('\n')}\n` }, { sozai })
+  function linesOf(start, statements, { sozai = 'next', compilerOptions } = {}) {
+    const root = sources(
+      {
+        'tsconfig.json': tsconfig({ compilerOptions }),
+        'src/a.ts': `${start}${statements.join('\n')}\n`,
+      },
+      { sozai },
+    )
     compiles(root)
     const first = start.split('\n').length
     return checkFiles(root, ['src/a.ts']).map(({ file, line, rule }) => {
@@ -102,11 +112,13 @@ describe.each(['tsrs', 'typescript'])('with %s', (name) => {
   }
 
   function expectReported(statements, sozai) {
-    expect(linesOf(sozai === 'published' ? PUBLISHED : NEXT, statements, sozai)).toEqual(statements)
+    expect(linesOf(sozai === 'published' ? PUBLISHED : NEXT, statements, { sozai })).toEqual(
+      statements,
+    )
   }
 
   function expectAccepted(statements, sozai) {
-    expect(linesOf(sozai === 'published' ? PUBLISHED : NEXT, statements, sozai)).toEqual([])
+    expect(linesOf(sozai === 'published' ? PUBLISHED : NEXT, statements, { sozai })).toEqual([])
   }
 
   describe('case files', () => {
@@ -206,6 +218,13 @@ declare function onMany(cb: (...x: Array<string>) => void): void
         'async function wait<T extends R>(p: () => Promise<T>) { await p() }',
         'loop()',
         'await held',
+        ';(saveAsync() as Promise<R>).catch(() => {})',
+        'saveAsync().then(undefined, () => {})',
+        'held.then(undefined, () => save())',
+        'held.then((result) => result, () => {})',
+        'on(() => { if (ok) return held.catch(() => {}); return saveAsync() })',
+        'on((): R => { return untyped(1) })',
+        'let later: Promise<R> | undefined; held ?? (later = saveAsync())',
         'void held',
         'saveAsync().catch(untyped)',
         'await saveAsync().catch(untyped)',
@@ -239,6 +258,14 @@ declare function untyped(error: unknown): any
         'await held.catch(() => {})',
         'on(() => held.catch(() => {}))',
         'on(() => (kept = save()))',
+        'on(() => { return held.catch(() => {}) })',
+        'on(function () { if (ok) return held.catch(() => {}); return undefined })',
+        ';(held as Promise<R>).catch(() => {})',
+        'held.then(undefined, () => {})',
+        'held.then(null, () => {})',
+        'wait ?? (wait = saveAsync())',
+        'await (wait ?? (wait = saveAsync()))',
+        'on(() => wait ?? (wait = saveAsync()))',
       ])
     })
 
@@ -288,6 +315,138 @@ declare function either(cb: (() => void) | (() => Promise<void>)): void
         'declare function either(cb: (() => void) | (() => R)): void; either(save)',
         'saveAsync().then((result) => result).then(on as () => void)',
       ])
+    })
+  })
+
+  describe('discriminated unions', () => {
+    const start = `${NEXT}type Message =
+  | { type: 'a'; onDone: () => void }
+  | { type: 'b'; onDone: () => R }
+  | { type: 'c'; onDone?: undefined }
+declare function send(message: Message): void
+declare const onDone: () => R
+declare const type: 'a'
+declare const other: 'b'
+declare const either: 'a' | 'b'
+type Mixed = { strict: true; go: () => void } | { strict: false; go: () => R } | { go: () => void; plain: 1 }
+declare function mixed(value: Mixed): void
+type Same = { type: 'a'; go: () => void } | { type: 'b'; go: () => Promise<void> | void }
+declare function same(value: Same): void
+type Optional = { type: 'a'; go: () => void } | { type: 'b'; go?: undefined }
+declare function optional(value: Optional): void
+`
+
+    test('uses the member that the other properties select', () => {
+      const reported = [
+        "send({ type: 'a', onDone() { return save() } })",
+        "send({ type: 'a', onDone })",
+        "send({ type: 'a', onDone: save })",
+        'send({ onDone() { return save() }, type })',
+        "send({ 'type': 'a', 'onDone'() { return save() } })",
+        'mixed({ strict: true, go() { return save() } })',
+      ]
+      const accepted = [
+        "send({ type: 'b', onDone() { return save() } })",
+        "send({ type: 'b', onDone })",
+        "send({ type: 'b', onDone: save })",
+        'send({ type: other, onDone() { return save() } })',
+        'mixed({ strict: false, go() { return save() } })',
+      ]
+      expect(linesOf(start, [...reported, ...accepted])).toEqual(reported)
+    })
+
+    test('needs every member that is left to drop the value', () => {
+      const accepted = [
+        'send({ type: either as any, onDone() { return save() } })',
+        'send({ type: either as any, onDone })',
+      ]
+      const reported = [
+        'same({ type: either as any, go() { return save() } })',
+        'same({ type: either as any, go: save })',
+        'optional({ type: either as any, go() { return save() } })',
+      ]
+      expect(linesOf(start, [...accepted, ...reported])).toEqual(reported)
+    })
+  })
+
+  describe('callbacks of the platform', () => {
+    const listeners = [
+      "new AbortController().signal.addEventListener('abort', () => saveAsync())",
+      "new AbortController().signal.addEventListener('abort', save, { once: true })",
+      "new EventTarget().addEventListener('any', () => save())",
+      "new EventTarget().addEventListener('any', { handleEvent() { return save() } })",
+      "new EventTarget().addEventListener('any', { handleEvent: save })",
+    ]
+    const timers = [
+      'setTimeout(() => save(), 100)',
+      'setTimeout(save, 100)',
+      'setTimeout(() => { return save() })',
+      'setInterval(() => saveAsync(), 100)',
+      'queueMicrotask(() => save())',
+      'queueMicrotask(save)',
+    ]
+    const dom = [
+      "window.addEventListener('online', () => saveAsync())",
+      "window.addEventListener('online', save)",
+      "window.addEventListener('online', ok ? save : () => {})",
+      "window.addEventListener('online', { handleEvent() { return save() } })",
+      "document.body.addEventListener('click', () => { return save() })",
+      "document?.body.addEventListener('click', () => save())",
+      "new WebSocket('').addEventListener('open', save)",
+      "addEventListener('online', save)",
+      'window.setTimeout(save, 100)',
+      'window.onload = () => save()',
+      'onload = save',
+      "new WebSocket('').onopen = () => { return saveAsync() }",
+    ]
+    const accepted = [
+      'let kept: R | undefined',
+      'setTimeout(() => { kept = save() }, 100)',
+      'setTimeout(() => (kept = save()), 100)',
+      'setTimeout(() => held.catch(() => {}), 100)',
+      "new AbortController().signal.addEventListener('abort', () => held.catch(() => {}))",
+      'type Own = { addEventListener(type: string, cb: () => any): void; setTimeout(cb: Function): void; onload: () => any }',
+      'declare const own: Own',
+      "own.addEventListener('online', save)",
+      'own.setTimeout(save)',
+      'own.onload = save',
+      "JSON.parse('1', () => save())",
+      'JSON.parse = save',
+    ]
+
+    test.each([
+      ['DOM', { lib: ['esnext', 'dom'] }, [...listeners, ...timers, ...dom]],
+      [
+        'DOM and Node',
+        { lib: ['esnext', 'dom'], types: ['node'], typeRoots: TYPE_ROOTS },
+        [...listeners, ...timers, 'setImmediate(save)', ...dom],
+      ],
+      [
+        'Node',
+        { lib: ['esnext'], types: ['node'], typeRoots: TYPE_ROOTS },
+        [...listeners, ...timers, 'setImmediate(save)'],
+      ],
+    ])('finds lost results with the types of %s', (_, options, reported) => {
+      const compilerOptions = { skipLibCheck: true, ...options }
+      expect(linesOf(NEXT, [...reported, ...accepted], { compilerOptions })).toEqual(reported)
+    })
+
+    test('recognises a package that replaces a default library', () => {
+      const root = sources(
+        {
+          'tsconfig.json': tsconfig({
+            compilerOptions: { lib: ['esnext', 'dom'], libReplacement: true },
+          }),
+          'node_modules/@typescript/lib-dom/package.json':
+            '{"name":"@typescript/lib-dom","version":"1.0.0","types":"index.d.ts"}',
+          'node_modules/@typescript/lib-dom/index.d.ts':
+            'declare function setTimeout(handler: string | Function, delay?: number): number\n',
+          'src/a.ts': `${NEXT}setTimeout(save)\n`,
+        },
+        { sozai: 'next' },
+      )
+      compiles(root)
+      expect(checkFiles(root, ['src/a.ts'])).toHaveLength(1)
     })
   })
 

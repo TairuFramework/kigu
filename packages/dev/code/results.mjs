@@ -10,6 +10,11 @@ const RESULT_CLASSES = new Map([
   ['@sozai/execution', ['Execution']],
 ])
 const CLASS_NAMES = new Set([...RESULT_CLASSES.values()].flat())
+const LIBRARY_CALLBACKS = new Map([
+  ['addEventListener', 1],
+  ['setInterval', 0],
+  ['setTimeout', 0],
+])
 
 function createPackageNames() {
   const byFolder = new Map()
@@ -147,23 +152,61 @@ function createTypeRules({ checker, TypeFlags, packageName }) {
     )
   }
 
-  function memberTypes(type, name) {
-    return alternatives(type).flatMap((part) => {
-      const own = name === undefined ? undefined : checker.getTypeOfPropertyOfType(part, name)
-      if (own != null) return [own]
-      return checker
-        .getIndexInfosOfType(part)
-        .filter(({ keyType }) => keyType.flags & TypeFlags.String)
-        .map(({ valueType }) => valueType)
-    })
+  function losesLibraryCallback(type, expected) {
+    const targets = signaturesOf(expected).flat()
+    return signaturesOf(type).some((signatures) =>
+      targets.length === 0
+        ? signatures.length > 0 && signatures.every(returnLosesResult)
+        : targets.some((target) => losesWhenCalled(signatures, target)),
+    )
   }
 
-  return { losesCallback, losesResult, memberTypes, returnsResult }
+  function memberType(type, name) {
+    const own = name === undefined ? undefined : checker.getTypeOfPropertyOfType(type, name)
+    if (own != null) return own
+    return checker.getIndexInfosOfType(type).find(({ keyType }) => keyType.flags & TypeFlags.String)
+      ?.valueType
+  }
+
+  function isConstant(type) {
+    return alternatives(type).every((part) => part.flags & TypeFlags.Unit)
+  }
+
+  function mayHave({ type, name, value }) {
+    const member = memberType(type, name)
+    return (
+      member == null || alternatives(value).some((part) => checker.isTypeAssignableTo(part, member))
+    )
+  }
+
+  function losesMember({ type, object, name, constants }) {
+    const expected = alternatives(object)
+      .filter((part) => constants.every((constant) => mayHave({ type: part, ...constant })))
+      .map((part) => memberType(part, name))
+      .filter((member) => member != null && checker.isTypeAssignableTo(type, member))
+    return expected.length > 0 && expected.every((member) => losesCallback(type, member))
+  }
+
+  return {
+    isConstant,
+    losesCallback,
+    losesLibraryCallback,
+    losesMember,
+    losesResult,
+    returnsResult,
+  }
 }
 
 function createSyntaxRules(ts) {
-  const { AmpersandAmpersandToken, BarBarToken, CommaToken, QuestionQuestionToken, ThisKeyword } =
-    ts.SyntaxKind
+  const {
+    AmpersandAmpersandToken,
+    BarBarToken,
+    CommaToken,
+    EqualsToken,
+    NullKeyword,
+    QuestionQuestionToken,
+    ThisKeyword,
+  } = ts.SyntaxKind
 
   const isWrapper = (node) =>
     ts.isParenthesizedExpression(node) ||
@@ -172,8 +215,22 @@ function createSyntaxRules(ts) {
 
   const unwrap = (node) => (isWrapper(node) ? unwrap(node.expression) : node)
 
+  const isAssignment = (node) =>
+    ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)
+
+  function fillsItself(node) {
+    if (!ts.isBinaryExpression(node)) return false
+    const { kind } = node.operatorToken
+    if (kind !== BarBarToken && kind !== QuestionQuestionToken) return false
+    const right = unwrap(node.right)
+    return isAssignment(right) && right.left.getText() === unwrap(node.left).getText()
+  }
+
+  const isStored = (node) => isAssignment(node) || fillsItself(node)
+
   function outcomes(expression) {
     const node = unwrap(expression)
+    if (fillsItself(node)) return [node]
     if (ts.isConditionalExpression(node)) {
       return [...outcomes(node.whenTrue), ...outcomes(node.whenFalse)]
     }
@@ -192,29 +249,71 @@ function createSyntaxRules(ts) {
 
   function isHeld(expression) {
     const node = unwrap(expression)
+    if (ts.isAsExpression(node) || ts.isTypeAssertion(node)) return isHeld(node.expression)
     return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
       ? isHeld(node.expression)
       : ts.isIdentifier(node) || node.kind === ThisKeyword
   }
 
-  const isAssignment = (node) =>
-    ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)
+  const isNothing = (node) =>
+    node.kind === NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined')
 
-  function catchCall(node) {
-    if (!ts.isCallExpression(node) || node.arguments.length !== 1) return
-    const { expression } = node
-    if (!ts.isPropertyAccessExpression(expression) || expression.name.text !== 'catch') return
-    return { promise: expression.expression, handler: node.arguments[0] }
+  function catchHandler(name, args) {
+    if (name === 'catch' && args.length === 1) return args[0]
+    if (name === 'then' && args.length === 2 && isNothing(args[0])) return args[1]
   }
 
-  return { catchCall, isAssignment, isHeld, outcomes, unwrap }
+  function catchCall(node) {
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return
+    const { name, expression } = node.expression
+    const handler = catchHandler(name.text, node.arguments)
+    if (handler !== undefined) return { promise: expression, handler }
+  }
+
+  function libraryCallback(call) {
+    const callee = unwrap(call.expression)
+    const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee
+    return ts.isIdentifier(name) ? call.arguments?.[LIBRARY_CALLBACKS.get(name.text)] : undefined
+  }
+
+  function handlerProperty(node) {
+    if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== EqualsToken) return
+    const target = unwrap(node.left)
+    const name = ts.isPropertyAccessExpression(target) ? target.name : target
+    if (ts.isIdentifier(name) && name.text.startsWith('on')) return name
+  }
+
+  function returned(node) {
+    if (!ts.isBlock(node.body)) return outcomes(node.body)
+    const found = []
+    function visit(child) {
+      if (ts.isFunctionLike(child)) return
+      if (ts.isReturnStatement(child) && child.expression) found.push(...outcomes(child.expression))
+      child.forEachChild(visit)
+    }
+    node.body.forEachChild(visit)
+    return found
+  }
+
+  return {
+    catchCall,
+    handlerProperty,
+    isHeld,
+    isStored,
+    libraryCallback,
+    outcomes,
+    returned,
+    unwrap,
+  }
 }
 
 function collectCandidates({ source, syntax, ts }) {
   const dropped = []
   const callbacks = []
   const drop = (node) => dropped.push(...syntax.outcomes(node))
-  const pass = (node) => callbacks.push(...syntax.outcomes(node))
+  const pass = (expression, library) => {
+    for (const node of syntax.outcomes(expression)) callbacks.push({ node, library })
+  }
 
   function visit(node) {
     if (ts.isExpressionStatement(node) || ts.isVoidExpression(node)) drop(node.expression)
@@ -225,16 +324,21 @@ function collectCandidates({ source, syntax, ts }) {
       if (node.incrementor) drop(node.incrementor)
     } else if (ts.isBinaryExpression(node)) {
       if (node.operatorToken.kind === ts.SyntaxKind.CommaToken) drop(node.left)
+      const property = syntax.handlerProperty(node)
+      if (property) pass(node.right, { property })
     } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-      node.arguments?.forEach(pass)
+      const callback = syntax.libraryCallback(node)
+      node.arguments?.forEach((argument) => {
+        pass(argument, argument === callback ? { call: node } : undefined)
+      })
     } else if (ts.isJsxExpression(node)) {
       if (node.expression) pass(node.expression)
     } else if (ts.isVariableDeclaration(node)) {
       if (node.type && node.initializer) pass(node.initializer)
     } else if (ts.isPropertyAssignment(node)) pass(node.initializer)
-    else if (ts.isShorthandPropertyAssignment(node)) callbacks.push(node.name)
+    else if (ts.isShorthandPropertyAssignment(node)) callbacks.push({ node: node.name })
     else if (ts.isMethodDeclaration(node) && ts.isObjectLiteralExpression(node.parent)) {
-      callbacks.push(node)
+      callbacks.push({ node })
     }
     node.forEachChild(visit)
   }
@@ -243,13 +347,13 @@ function collectCandidates({ source, syntax, ts }) {
   return { dropped, callbacks }
 }
 
-function findIgnored({ checker, source, syntax, ts, types }) {
+function findIgnored({ checker, isLibrary, source, syntax, ts, types }) {
   const { dropped, callbacks } = collectCandidates({ source, syntax, ts })
   const typesOf = (nodes) => (nodes.length === 0 ? [] : checker.getTypeAtLocation(nodes))
 
   function staysHeld(expression) {
     const node = syntax.unwrap(expression)
-    if (syntax.isAssignment(node)) return true
+    if (syntax.isStored(node)) return true
     if (ts.isAwaitExpression(node)) return staysHeld(node.expression)
     const call = syntax.catchCall(node)
     if (call === undefined || !syntax.isHeld(call.promise)) return false
@@ -271,27 +375,66 @@ function findIgnored({ checker, source, syntax, ts, types }) {
     )
   }
 
-  function expectedTypes(node) {
-    const isMethod = ts.isMethodDeclaration(node)
-    if (!isMethod && !ts.isShorthandPropertyAssignment(node.parent)) {
-      return [checker.getContextualType(node)].filter((type) => type != null)
-    }
-    const { name, parent } = isMethod ? node : node.parent
-    const object = checker.getContextualType(parent)
-    return object == null ? [] : types.memberTypes(object, name.text)
+  function constantsOf(object, except) {
+    const properties = object.properties.filter(
+      (property) =>
+        property !== except &&
+        property.name?.text !== undefined &&
+        (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)),
+    )
+    const values = typesOf(properties.map((property) => property.initializer ?? property.name))
+    return properties
+      .map((property, index) => ({ name: property.name.text, value: values[index] }))
+      .filter(({ value }) => types.isConstant(value))
   }
 
-  function isLostCallback(node, type) {
-    if (!types.returnsResult(type)) return false
-    if (!expectedTypes(node).some((expected) => types.losesCallback(type, expected))) return false
-    if (!ts.isArrowFunction(node) || ts.isBlock(node.body)) return true
-    return lost(syntax.outcomes(node.body)).length > 0
+  function isLostMember(property, type) {
+    const object = checker.getContextualType(property.parent)
+    if (object == null) return false
+    const constants = constantsOf(property.parent, property)
+    return types.losesMember({ type, object, name: property.name.text, constants })
   }
 
-  const callbackTypes = typesOf(callbacks)
+  function isInLibrary({ call, property }) {
+    const declarations = call
+      ? [checker.getResolvedSignature(call)?.declaration]
+      : checker.getSymbolAtLocation(property)?.declarations
+    return declarations?.some((declaration) => declaration && isLibrary(declaration.path)) ?? false
+  }
+
+  function callerDropsResult({ node, library }, type) {
+    if (ts.isMethodDeclaration(node)) return isLostMember(node, type)
+    if (ts.isShorthandPropertyAssignment(node.parent)) return isLostMember(node.parent, type)
+
+    const inLibrary = library !== undefined && isInLibrary(library)
+    if (library?.property && !inLibrary) return false
+    const expected = checker.getContextualType(node)
+    if (expected == null) return false
+    return inLibrary
+      ? types.losesLibraryCallback(type, expected)
+      : types.losesCallback(type, expected)
+  }
+
+  function returnsOnlyHeld(node) {
+    if (!node.body) return false
+    const returned = syntax.returned(node)
+    return returned.some(staysHeld) && lost(returned).length === 0
+  }
+
+  function isLostCallback(callback, type) {
+    return (
+      types.returnsResult(type) &&
+      callerDropsResult(callback, type) &&
+      !returnsOnlyHeld(callback.node)
+    )
+  }
+
+  const callbackTypes = typesOf(callbacks.map(({ node }) => node))
   return [
     ...lost(dropped),
-    ...callbacks.filter((node, index) => isLostCallback(node, callbackTypes[index])),
+    ...callbacks
+      .filter((callback, index) => isLostCallback(callback, callbackTypes[index]))
+      .map(({ node }) => node),
   ]
 }
 
@@ -319,11 +462,12 @@ function checkProject({ api, compiler, config, files, packageName, report }) {
 
     const syntax = createSyntaxRules(ts)
     const types = createTypeRules({ checker, TypeFlags, packageName })
+    const isLibrary = (path) => program.getSourceFileMetadataByPath(path)?.isDefaultLibrary === true
     for (const file of files) {
       const source = program.getSourceFile(file)
       if (source === undefined)
         throw new Error(`${config} has no content for ${file}, check that the file is readable`)
-      for (const node of findIgnored({ checker, source, syntax, ts, types })) {
+      for (const node of findIgnored({ checker, isLibrary, source, syntax, ts, types })) {
         report({ file, node, source })
       }
     }
