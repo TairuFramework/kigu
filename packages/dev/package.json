@@ -16,7 +16,8 @@
   "bin": {
     "kigu-check-comments": "./check-comments.mjs",
     "kigu-check-error-codes": "./check-error-codes.mjs",
-    "kigu-check-skills": "./check-skills.mjs"
+    "kigu-check-skills": "./check-skills.mjs",
+    "kigu-types": "./types.mjs"
   },
   "files": [
     "biome.json",
@@ -26,7 +27,9 @@
     "README.md",
     "LICENSE",
     "check-comments.mjs",
-    "check-error-codes.mjs"
+    "check-error-codes.mjs",
+    "toolchain.mjs",
+    "types.mjs"
   ],
   "dependencies": {
     "@biomejs/biome": "catalog:",
