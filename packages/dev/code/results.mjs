@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
+import { closeAfter, IncompleteError } from './failures.mjs'
+
 const RULE = 'ignored-result'
 const ADVICE = 'use the result, or drop it with or() or recover()'
 const CODE_LENGTH = 60
@@ -443,36 +445,31 @@ function describe(node, source) {
   return `${[...code].slice(0, CODE_LENGTH).join('')}: ${ADVICE}`
 }
 
-function checkProject({ api, compiler, config, files, packageName, report }) {
+function checkProject({ compiler, config, files, packageName, report, snapshot }) {
   const { TypeFlags, ts } = compiler
-  const snapshot = api.createSnapshot({ openProjects: [config] })
-  try {
-    const project = snapshot.getConfiguredProject(config)
-    if (project === undefined)
-      throw new Error(`Could not open the project ${config}, check that the file exists`)
+  const project = snapshot.getConfiguredProject(config)
+  if (project === undefined)
+    throw new Error(`Could not open the project ${config}, check that the file exists`)
 
-    const { checker, program } = project
-    const names = program.getSourceFileNames()
-    const known = new Set(names)
-    const missing = files.find((file) => !known.has(file))
-    if (missing !== undefined) {
-      throw new Error(`${config} does not contain ${missing}, include it there`)
-    }
-    if (!names.some((name) => RESULT_CLASSES.has(packageName(name)))) return
+  const { checker, program } = project
+  const names = program.getSourceFileNames()
+  const known = new Set(names)
+  const missing = files.find((file) => !known.has(file))
+  if (missing !== undefined) {
+    throw new Error(`${config} does not contain ${missing}, include it there`)
+  }
+  if (!names.some((name) => RESULT_CLASSES.has(packageName(name)))) return
 
-    const syntax = createSyntaxRules(ts)
-    const types = createTypeRules({ checker, TypeFlags, packageName })
-    const isLibrary = (path) => program.getSourceFileMetadataByPath(path)?.isDefaultLibrary === true
-    for (const file of files) {
-      const source = program.getSourceFile(file)
-      if (source === undefined)
-        throw new Error(`${config} has no content for ${file}, check that the file is readable`)
-      for (const node of findIgnored({ checker, isLibrary, source, syntax, ts, types })) {
-        report({ file, node, source })
-      }
+  const syntax = createSyntaxRules(ts)
+  const types = createTypeRules({ checker, TypeFlags, packageName })
+  const isLibrary = (path) => program.getSourceFileMetadataByPath(path)?.isDefaultLibrary === true
+  for (const file of files) {
+    const source = program.getSourceFile(file)
+    if (source === undefined)
+      throw new Error(`${config} has no content for ${file}, check that the file is readable`)
+    for (const node of findIgnored({ checker, isLibrary, source, syntax, ts, types })) {
+      report({ file, node, source })
     }
-  } finally {
-    snapshot.dispose()
   }
 }
 
@@ -492,10 +489,22 @@ export function checkResults({ api, compiler, root, projects }) {
     })
   }
 
-  for (const [config, files] of projects) {
-    checkProject({ api, compiler, config, files, packageName, report })
+  function sorted() {
+    return [...found.values()]
+      .sort((a, b) => a.finding.file.localeCompare(b.finding.file) || a.start - b.start)
+      .map(({ finding }) => finding)
   }
-  return [...found.values()]
-    .sort((a, b) => a.finding.file.localeCompare(b.finding.file) || a.start - b.start)
-    .map(({ finding }) => finding)
+
+  try {
+    for (const [config, files] of projects) {
+      const snapshot = api.createSnapshot({ openProjects: [config] })
+      closeAfter(
+        () => checkProject({ compiler, config, files, packageName, report, snapshot }),
+        () => snapshot.dispose(),
+      )
+    }
+  } catch (error) {
+    throw new IncompleteError(sorted(), { cause: error })
+  }
+  return sorted()
 }

@@ -79,11 +79,30 @@ function expand(root, entry) {
     .filter((file) => statPath(file)?.isFile() && isSource(root, file))
 }
 
-function onRealRoot({ entry, root, realRoot }) {
-  if (!isAbsolute(entry)) return entry
+export function isInside(root, path) {
+  return relative(root, path).split(sep)[0] !== '..'
+}
 
-  const inner = relative(resolve(root), entry)
-  return inner.split(sep)[0] === '..' ? entry : join(realRoot, inner)
+function* prefixes(path) {
+  const segments = path.split(sep)
+  for (let count = 1; count <= segments.length; count++) {
+    const prefix = segments.slice(0, count).join(sep) || sep
+    if (!existsSync(prefix)) return
+    yield prefix
+  }
+}
+
+function onRealRoot({ entry, root, realRoot }) {
+  if (!isAbsolute(entry) && isInside(realRoot, join(realRoot, entry))) return entry
+
+  const path = resolve(realRoot, entry)
+  for (const prefix of prefixes(path)) {
+    const real = realpathSync(prefix)
+    if (isInside(realRoot, real)) return join(real, relative(prefix, path))
+  }
+  throw new Error(
+    `"${entry}" is outside the root ${root}. Give a path inside it, or set --root to the repo of this path`,
+  )
 }
 
 function uniqueByRealPath(files) {

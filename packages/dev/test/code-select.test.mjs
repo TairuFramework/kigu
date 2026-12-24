@@ -192,6 +192,23 @@ describe('selectFiles', () => {
     expect(selectFiles({ root, paths: ['alias'] })).toEqual([join(real, 'alias/i.ts')])
   })
 
+  test('moves an absolute path onto the real root and keeps links inside it', () => {
+    const root = project(sources('shared/x.ts', 'packages/a/src/i.ts'))
+    link(join(root, 'shared'), join(root, 'packages/linked'))
+    const folder = temporaryFolder()
+    const linked = link(root, join(folder, 'linked'))
+    const inner = link(join(root, 'packages'), join(folder, 'inner'))
+    const files = (path) => local(root, selectFiles({ root, paths: [path] }))
+    expect(files(join(linked, 'packages/linked'))).toEqual(['packages/linked/x.ts'])
+    expect(files(join(root, 'packages/linked'))).toEqual(['packages/linked/x.ts'])
+    expect(files(join(inner, 'linked'))).toEqual(['packages/linked/x.ts'])
+    expect(files(join(inner, '*/src'))).toEqual(['packages/a/src/i.ts'])
+    expect(files('packages/../packages/a')).toEqual(['packages/a/src/i.ts'])
+    expect(files(`../${relative(join(root, '..'), root)}/packages/a`)).toEqual([
+      'packages/a/src/i.ts',
+    ])
+  })
+
   test('takes a name that exists and also works as a pattern as both', () => {
     const root = project(sources('x/[ab].ts', 'x/a.ts', 'x/c.ts', 'y/[ab]/one.ts', 'y/b/two.ts'))
     expect(local(root, selectFiles({ root, paths: ['x/[ab].ts'] }))).toEqual([

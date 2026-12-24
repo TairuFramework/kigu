@@ -8,7 +8,7 @@ import { runOxlint } from './code/oxlint.mjs'
 import { groupByProject } from './code/projects.mjs'
 import { checkResults } from './code/results.mjs'
 import { selectFiles } from './code/select.mjs'
-import { shareSnapshots } from './code/snapshots.mjs'
+import { isRunning, shareSnapshots } from './code/snapshots.mjs'
 import { loadCompiler } from './toolchain.mjs'
 
 const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>]'
@@ -43,37 +43,51 @@ async function lint({ root, files }) {
   }
 }
 
+function resultFailure(error) {
+  return `Ignored results were not checked: ${error.message}`
+}
+
+function stoppedFailure(error) {
+  return resultFailure({ message: `the compiler stopped, run this again: ${error.message}` })
+}
+
 function checkProjects({ api, compiler, root, files }) {
-  const { projects, findings } = groupByProject({ api, root, files })
+  let findings = []
   try {
-    const ignored = checkResults({ api, compiler, root, projects })
-    const checked = new Set([...projects.values()].flat())
+    const grouped = groupByProject({ api, root, files })
+    findings = grouped.findings
+    const ignored = checkResults({ api, compiler, root, projects: grouped.projects })
+    const checked = new Set([...grouped.projects.values()].flat())
     const missed = files.find((file) => !checked.has(file))
     if (missed && findings.length === 0) {
       throw new Error(`${missed} is in no project, and the project lookup did not say so`)
     }
     return { findings: [...findings, ...ignored], checked }
   } catch (error) {
-    return { findings, failure: resultFailure(error) }
+    return {
+      findings: [...findings, ...(error.findings ?? [])],
+      failure: isRunning(api) ? resultFailure(error) : stoppedFailure(error),
+    }
   }
-}
-
-function resultFailure(error) {
-  return `Ignored results were not checked: ${error.message}`
 }
 
 async function findIgnoredResults({ root, files }) {
+  let api
+  let compiler
   try {
-    const compiler = await loadCompiler()
-    const api = new compiler.API()
-    try {
-      return checkProjects({ api: shareSnapshots(api), compiler, root, files })
-    } finally {
-      api.close()
-    }
+    compiler = await loadCompiler()
+    api = new compiler.API()
   } catch (error) {
     return { findings: [], failure: resultFailure(error) }
   }
+
+  const results = checkProjects({ api: shareSnapshots(api), compiler, root, files })
+  try {
+    api.close()
+  } catch (error) {
+    return { ...results, failure: results.failure ?? stoppedFailure(error) }
+  }
+  return results
 }
 
 function filesWithKnownNeed({ linted, results }) {

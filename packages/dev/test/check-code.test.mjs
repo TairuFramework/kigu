@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { describe, expect, test } from 'vitest'
 
 import { project, temporaryFolder } from './project.mjs'
@@ -71,6 +71,60 @@ function installed(fakes) {
   }
   return join(folder, 'check-code.mjs')
 }
+
+const STOPPED = 'Ignored results were not checked: the compiler stopped, run this again: '
+
+const KILL = `function kill(api) {
+  process.kill(api.client.channel.child.pid, 'SIGKILL')
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200)
+}`
+
+const killBeforeProject = (count) => `${KILL}
+let opened = 0
+export class API extends real.API {
+  constructor() {
+    super()
+    const { createSnapshot } = this
+    Object.defineProperty(this, 'createSnapshot', {
+      value: (params) => {
+        if (++opened === ${count}) kill(this)
+        return createSnapshot(params)
+      },
+    })
+  }
+}`
+
+const KILL_BEFORE_CLOSE = `${KILL}
+export class API extends real.API {
+  close() {
+    kill(this)
+    super.close()
+  }
+}`
+
+const KILL_BETWEEN_FILES = `${KILL}
+export class API extends real.API {
+  createSnapshot(params) {
+    const snapshot = super.createSnapshot(params)
+    const { getConfiguredProject } = snapshot
+    snapshot.getConfiguredProject = (config) => {
+      const project = getConfiguredProject.call(snapshot, config)
+      const { getSourceFile } = project.program
+      Object.defineProperty(project.program, 'getSourceFile', {
+        configurable: true,
+        value: (file) => {
+          if (file.endsWith('/src/b.ts')) {
+            kill(this)
+            throw new Error('killed between two files')
+          }
+          return getSourceFile.call(project.program, file)
+        },
+      })
+      return project
+    }
+    return snapshot
+  }
+}`
 
 const NO_COMPILER = "export class API { constructor() { throw new Error('no compiler here') } }"
 
@@ -167,6 +221,66 @@ describe('when a part cannot run', () => {
         'Ignored results were not checked: no compiler here',
       ),
     )
+  })
+
+  describe('because the compiler process ends', () => {
+    const files = {
+      'packages/a/src/a.ts': code('save()'),
+      'packages/a/src/b.ts': code('save()', 'load()'),
+      'packages/a/src/lost.ts': 'export {}\n',
+      'packages/a/tsconfig.json': tsconfig({ include: ['src/a.ts', 'src/b.ts'] }),
+      'packages/z/src/z.ts': code('save()'),
+    }
+    const lost = `packages/a/src/lost.ts:1 ${NO_PROJECT}`
+    const floating = `packages/a/src/b.ts:5 ${FLOATING}`
+
+    function lines(sync) {
+      const { status, stdout, stderr } = run(repo(files), {
+        cli: installed({ tsrs: fakeCompiler(sync) }),
+      })
+      expect(status).toBe(1)
+      expect(stdout).toBe('')
+      return stderr.trimEnd().split('\n')
+    }
+
+    test('before it is closed: keeps every finding', () => {
+      expect(lines(KILL_BEFORE_CLOSE)).toEqual([
+        `packages/a/src/a.ts:4 ${IGNORED}`,
+        `packages/a/src/b.ts:4 ${IGNORED}`,
+        floating,
+        lost,
+        `packages/z/src/z.ts:4 ${IGNORED}`,
+        '5 problems in 4 files',
+        expect.stringContaining(STOPPED),
+      ])
+    })
+
+    test('between two files: keeps what was found and the first error', () => {
+      expect(lines(KILL_BETWEEN_FILES)).toEqual([
+        `packages/a/src/a.ts:4 ${IGNORED}`,
+        floating,
+        lost,
+        '3 problems in 3 files',
+        `${STOPPED}killed between two files`,
+      ])
+    })
+
+    test('before the second project: keeps files without a project', () => {
+      expect(lines(killBeforeProject(2))).toEqual([
+        floating,
+        lost,
+        '2 problems in 2 files',
+        expect.stringContaining(STOPPED),
+      ])
+    })
+
+    test('before the first project: does not blame a config', () => {
+      expect(lines(killBeforeProject(1))).toEqual([
+        floating,
+        '1 problems in 1 files',
+        expect.stringContaining(STOPPED),
+      ])
+    })
   })
 
   test('shows all findings when the exception check does not start', () => {
@@ -406,6 +520,35 @@ describe('arguments', () => {
   test('fails on an empty selection', () => {
     const root = repo({ 'packages/a/src/a.test.ts': GOOD })
     expect(run(root)).toEqual(failed(`no source files found under ${root}`))
+  })
+
+  test('takes absolute paths through a symbolic link when the root is the real path', () => {
+    const root = repo({ 'packages/a/src/a.ts': GOOD, 'packages/b/src/b.ts': GOOD })
+    const link = join(temporaryFolder(), 'link')
+    symlinkSync(root, link, 'dir')
+    expect(run(root, { args: [join(link, 'packages/a/src')] })).toEqual(passed(1))
+    expect(run(root, { args: [join(link, 'packages/*/src')] })).toEqual(passed(2))
+  })
+
+  test('a path outside the root exits with 2', () => {
+    const root = repo({ 'packages/a/src/a.ts': GOOD })
+    const outside = join(repo({ 'packages/a/src/a.ts': GOOD }), 'packages/a/src')
+    for (const path of [outside, relative(root, outside)]) {
+      expect(run(root, { args: [path] })).toEqual({
+        status: 2,
+        stdout: '',
+        stderr: `"${path}" is outside the root ${root}. Give a path inside it, or set --root to the repo of this path\n${USAGE}`,
+      })
+    }
+  })
+
+  test('an unknown KIGU_COMPILER prints only the message', () => {
+    const root = repo({ 'packages/a/src/a.ts': GOOD })
+    for (const cli of [CLI, join(PACKAGE, 'types.mjs')]) {
+      expect(run(root, { cli, compiler: 'tsc' })).toEqual(
+        failed('Unknown KIGU_COMPILER "tsc", set it to tsrs or typescript, or unset it'),
+      )
+    }
   })
 
   test('unknown option exits with 2', () => {

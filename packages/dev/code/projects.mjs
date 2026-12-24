@@ -1,5 +1,9 @@
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, join, relative } from 'node:path'
+
+import { closeAfter, IncompleteError } from './failures.mjs'
+import { isInside } from './select.mjs'
+import { isRunning } from './snapshots.mjs'
 
 const RULE = 'no-project'
 const MISSING = 'not part of a TypeScript project, add it to a tsconfig.json'
@@ -10,10 +14,6 @@ const BROKEN = Symbol('broken')
 
 function realPath(path) {
   return existsSync(path) ? realpathSync(path) : path
-}
-
-function isInside(root, path) {
-  return relative(root, path).split(sep)[0] !== '..'
 }
 
 function nearestConfig(root, file) {
@@ -52,29 +52,33 @@ function namesByRealPath(names) {
   return byRealPath
 }
 
-function readProject(api, config) {
-  let snapshot
-  try {
-    snapshot = api.createSnapshot({ openProjects: [config] })
-    const { program } = snapshot.getConfiguredProject(config)
-    const parsing = program.getConfigFileParsingDiagnostics()
-    const programErrors = program.getProgramDiagnostics()
-    const invalid =
-      errorTexts([...parsing, ...programErrors.filter((diagnostic) => diagnostic.fileName)])
-        .length > 0
-    const problems = [...new Set(errorTexts([...parsing, ...programErrors]))]
-    if (invalid) return { invalid, problems }
+function readProgram(program) {
+  const parsing = program.getConfigFileParsingDiagnostics()
+  const programErrors = program.getProgramDiagnostics()
+  const invalid =
+    errorTexts([...parsing, ...programErrors.filter((diagnostic) => diagnostic.fileName)]).length >
+    0
+  const problems = [...new Set(errorTexts([...parsing, ...programErrors]))]
+  if (invalid) return { invalid, problems }
 
-    if (program.getCompilerOptions().noCheck) problems.push(NO_CHECK)
-    return {
-      problems,
-      files: rootFiles(program),
-      references: (program.getProjectReferences() ?? []).map(referencedConfig),
-    }
+  if (program.getCompilerOptions().noCheck) problems.push(NO_CHECK)
+  return {
+    problems,
+    files: rootFiles(program),
+    references: (program.getProjectReferences() ?? []).map(referencedConfig),
+  }
+}
+
+function readProject(api, config) {
+  try {
+    const snapshot = api.createSnapshot({ openProjects: [config] })
+    return closeAfter(
+      () => readProgram(snapshot.getConfiguredProject(config).program),
+      () => snapshot.dispose(),
+    )
   } catch (error) {
+    if (!isRunning(api)) throw error
     return { invalid: true, problems: [error.message] }
-  } finally {
-    snapshot?.dispose()
   }
 }
 
@@ -132,7 +136,7 @@ export function groupByProject({ api, root, files }) {
     return find(file, config, searched) ?? findOtherName(file, searched)
   }
 
-  for (const file of files) {
+  function place(file) {
     const path = isInside(realRoot, file) ? file : realpathSync(file)
     const config = nearestConfig(realRoot, path)
     const found = config && locate(path, config)
@@ -145,5 +149,10 @@ export function groupByProject({ api, root, files }) {
     }
   }
 
+  try {
+    for (const file of files) place(file)
+  } catch (error) {
+    throw new IncompleteError(findings, { cause: error })
+  }
   return { projects, findings }
 }

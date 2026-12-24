@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
+import { closeAfter } from './failures.mjs'
 import { closeCompiler, scanJS } from './js-comments.mjs'
 
 const RULE = 'exception'
@@ -115,7 +116,7 @@ function checkFile({ directives, findings, unusedLines, removed, isChecked }) {
   return problems.sort((a, b) => a.line - b.line)
 }
 
-export function applyExceptions({ root, files, checked = files, findings, unused }) {
+function judge({ root, files, checked = files, findings, unused }) {
   const known = new Set(checked)
   const realRoot = realpathSync(root)
   const removed = new Set()
@@ -124,27 +125,27 @@ export function applyExceptions({ root, files, checked = files, findings, unused
     path,
     file: relative(realRoot, path).split(sep).join('/'),
   }))
-  try {
-    for (const { path, file } of paths.sort((a, b) => a.file.localeCompare(b.file))) {
-      const isChecked = known.has(path)
-      const unusedHere = unused.filter((entry) => entry.file === file)
-      const problems = checkFile({
-        directives: readDirectives(path),
-        findings: findings.filter((finding) => finding.file === file),
-        unusedLines: isChecked ? unusedHere.map(({ line }) => line) : [],
-        removed,
-        isChecked,
-      })
-      for (const { line, message } of problems) added.push({ file, line, rule: RULE, message })
-    }
-    const given = new Set(paths.map(({ file }) => file))
-    const others = unused.filter(({ file }) => !given.has(file))
-    const places = new Map(others.map((entry) => [`${entry.file}:${entry.line}`, entry]))
-    for (const { file, line } of places.values()) {
-      added.push({ file, line, rule: RULE, message: UNNEEDED })
-    }
-  } finally {
-    closeCompiler()
+  for (const { path, file } of paths.sort((a, b) => a.file.localeCompare(b.file))) {
+    const isChecked = known.has(path)
+    const unusedHere = unused.filter((entry) => entry.file === file)
+    const problems = checkFile({
+      directives: readDirectives(path),
+      findings: findings.filter((finding) => finding.file === file),
+      unusedLines: isChecked ? unusedHere.map(({ line }) => line) : [],
+      removed,
+      isChecked,
+    })
+    for (const { line, message } of problems) added.push({ file, line, rule: RULE, message })
+  }
+  const given = new Set(paths.map(({ file }) => file))
+  const others = unused.filter(({ file }) => !given.has(file))
+  const places = new Map(others.map((entry) => [`${entry.file}:${entry.line}`, entry]))
+  for (const { file, line } of places.values()) {
+    added.push({ file, line, rule: RULE, message: UNNEEDED })
   }
   return [...findings.filter((finding) => !removed.has(finding)), ...added]
+}
+
+export function applyExceptions(input) {
+  return closeAfter(() => judge(input), closeCompiler)
 }

@@ -7,9 +7,10 @@ const require = createRequire(import.meta.url)
 function readCompiler() {
   const value = process.env.KIGU_COMPILER ?? 'tsrs'
   if (!COMPILERS.includes(value)) {
-    throw new Error(
+    console.error(
       `Unknown KIGU_COMPILER "${value}", set it to ${COMPILERS.join(' or ')}, or unset it`,
     )
+    process.exit(1)
   }
   return value
 }
