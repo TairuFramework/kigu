@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
 
-import { COMPILER, compilerVersion, toolPath } from './toolchain.mjs'
+import { COMPILER, compilerVersion, removeOverrides, toolPath } from './toolchain.mjs'
 
 function checkPathVersion(expected) {
   const { error, status, signal, stdout, stderr } = spawnSync('tsc', ['--version'], {
@@ -35,4 +35,5 @@ function compile(args) {
   return status ?? 1
 }
 
+removeOverrides()
 process.exitCode = checkPathVersion(compilerVersion()) ? compile(process.argv.slice(2)) : 1

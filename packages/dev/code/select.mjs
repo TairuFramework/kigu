@@ -92,6 +92,12 @@ function* prefixes(path) {
   }
 }
 
+function hasGlobBefore(realRoot, path) {
+  const existing = [...prefixes(path)].at(-1)
+  const next = relative(existing, path).split(sep)[0]
+  return PATTERN.test(next) && isInside(realpathSync(existing), realRoot)
+}
+
 function onRealRoot({ entry, root, realRoot }) {
   if (!isAbsolute(entry) && isInside(realRoot, join(realRoot, entry))) return entry
 
@@ -100,18 +106,14 @@ function onRealRoot({ entry, root, realRoot }) {
     const real = realpathSync(prefix)
     if (isInside(realRoot, real)) return join(real, relative(prefix, path))
   }
+  if (hasGlobBefore(realRoot, path)) {
+    throw new Error(
+      `"${entry}" has a glob before the root ${root}. Write the path up to the root without a glob`,
+    )
+  }
   throw new Error(
     `"${entry}" is outside the root ${root}. Give a path inside it, or set --root to the repo of this path`,
   )
-}
-
-function uniqueByRealPath(files) {
-  const unique = new Map()
-  for (const file of [...files].sort()) {
-    const real = realpathSync(file)
-    if (!unique.has(real) || file === real) unique.set(real, file)
-  }
-  return [...unique.values()].sort()
 }
 
 export function selectFiles({ root, paths = [], also = [] }) {
@@ -128,5 +130,5 @@ export function selectFiles({ root, paths = [], also = [] }) {
     }
     for (const file of found) files.add(file)
   }
-  return uniqueByRealPath(files)
+  return [...files].sort()
 }

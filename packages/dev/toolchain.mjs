@@ -2,6 +2,7 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 
 const COMPILERS = ['tsrs', 'typescript']
+const OVERRIDE = /^(?:TSRS|NAPI_RS|OXLINT|OXC|VP)_/
 const require = createRequire(import.meta.url)
 
 function readCompiler() {
@@ -16,6 +17,12 @@ function readCompiler() {
 }
 
 export const COMPILER = readCompiler()
+
+export function removeOverrides() {
+  for (const name of Object.keys(process.env)) {
+    if (OVERRIDE.test(name)) delete process.env[name]
+  }
+}
 
 export function toolPath(packageName, bin) {
   const manifestPath = require.resolve(`${packageName}/package.json`)
@@ -44,6 +51,7 @@ export function lintBackend() {
 }
 
 export async function loadCompiler() {
+  removeOverrides()
   const [{ API, TypeFlags }, ts] = await Promise.all([
     import(`${COMPILER}/sync`),
     import(`${COMPILER}/ast`),

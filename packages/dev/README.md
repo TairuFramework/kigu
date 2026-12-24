@@ -85,11 +85,11 @@ Each finding is one line with the file, line, rule and what to do. Any finding f
 | Rule | Reports | Fix |
 |------|---------|-----|
 | `typescript/no-floating-promises` | A promise that nobody waits for: `load()` | `await` it, return it, or handle the error with `.catch(handler)` |
-| `typescript/no-misused-promises` | An `async` function where the caller does not wait: `onClick={async () => …}` | Handle the errors inside, then write `() => void load()` |
+| `typescript/no-misused-promises` | An `async` function where the caller does not wait: `onClick={async () => …}` | Handle the errors in the function, then pass `() => void load()` |
 | `typescript/switch-exhaustiveness-check` | A `switch` without all cases and without a `default` | Add the missing cases |
 | `ignored-result` | A dropped `Result`, `AsyncResult` or `Execution`: `save()`, `await saveAsync()`, `void execution`, `onClick={save}` | Return it, check it, or drop it with `or()` or `recover()` |
 | `type-error` | A type error in a checked file, because the other rules find nothing without types | Build the packages, then fix what is left |
-| `no-project`, `typescript/tsconfig-error` | A file outside every TypeScript project, or a `tsconfig.json` with an error or `noCheck` | Fix the `tsconfig.json` |
+| `no-project`, `typescript/tsconfig-error` | A file outside every TypeScript project, a `tsconfig.json` with an error or `noCheck`, or a `jsconfig.json` nearer to the file than the `tsconfig.json` | Fix the `tsconfig.json`, or remove the `jsconfig.json` |
 | `exception` | An exception comment that is wrong or no longer needed | Do what the message says |
 
 `void load()` passes, and is right only if `load` handles its own errors. `void` does not help for
@@ -111,27 +111,35 @@ Fix the code first. If it is right as it is, write a comment on the line before,
 ```
 
 The `oxlint-disable-next-line` form works for the three `typescript/` rules that check promises and
-switches, with one rule in each comment. The `kigu-allow` form covers every ignored result that
+switches, with one rule in each comment. It covers every finding of that rule on the next line.
+The `kigu-allow` form covers every ignored result that
 starts on the next line.
 If one line needs both, write `kigu-allow` first.
 
-These fail: a missing reason, a comment that is no longer needed, any other form for these rules
+These fail: a missing reason or one without a letter or digit, a comment that is no longer needed, any other form for these rules
 (such as `eslint-disable` or a block comment), and a disable comment that names no rule.
-Comments about other rules are left alone. `kigu-check-comments` accepts both forms.
+Comments about other rules are left alone. A file with an exception must not contain U+2028, U+2029 or
+a carriage return without a line feed, because they shift the line numbers. `kigu-check-comments` accepts both forms.
 
 While there are type or project errors, or a part of the check could not run, the check does not say
 that an exception is no longer needed, because the finding that it covers can be hidden.
 
 ### What it does not find
 
-- A result that is stored and never read, or that stays inside an array or object:
-  `await Promise.all([saveAsync()])`.
-- A result that is only checked for success, without code for the failure.
-- `saveAsync().then(() => {}, () => {})`, `save() as unknown` and `save() && log()`.
-- A callback that is assigned later, such as `target.onDone = save`. Only `on…` properties of the
-  platform's own types are checked, such as `window.onload`.
-- A callback passed to a timer under another name, such as `const later = setTimeout`.
-  The same can happen with `addEventListener`.
+- **Values that are used in some way.** A result that is stored and never read, or that stays inside an
+  array or object: `await Promise.all([saveAsync()])`. A result that is only checked for success, without
+  code for the failure. `saveAsync().then(() => {}, () => {})`, `save() as unknown` and `save() && log()`.
+- **Promises in unusual places.** In the header of a `for` loop, and before a comma: `(load(), next())`.
+- **Callbacks that do not go straight to a call or an attribute.** One in an object that is stored first
+  or spread into JSX, a parameter default, a class property and a returned callback:
+  `onX: () => void = () => save()`. A callback that is assigned later, such as `target.onDone = save`:
+  only `on…` properties of the platform's own types are checked, such as `window.onload`.
+  A cast hides a promise too: `on(load as () => void)`.
+- **Callbacks whose result the callee ignores.** `items.map(() => save())` as a statement. A callback passed
+  to a timer under another name, such as `const later = setTimeout`, and sometimes `addEventListener`.
+  An `async` callback of a timer when only browser types are present.
+- **Hidden type errors.** `// @ts-ignore`, `// @ts-nocheck`, and a broken import inside the declaration
+  file of a dependency: what they hide has no type, so the other rules find nothing.
 
 ## Skills check
 

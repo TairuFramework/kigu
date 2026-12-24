@@ -24,7 +24,8 @@ const SWITCH = 'typescript/switch-exhaustiveness-check'
 const TYPE = 'type-error'
 const WAIT =
   'wait for it with await, handle the error, or use void if the function handles its own errors'
-const HANDLE = 'the caller does not wait for this promise; handle its errors inside'
+const HANDLE =
+  'the caller does not wait for this promise; handle its errors in the function, then pass () => void load()'
 
 const PRELUDE = `declare function load(): Promise<void>
 declare function thenable(): PromiseLike<void>
@@ -93,6 +94,15 @@ test.each([
   const { findings } = await runOxlint(setup(snippet(`${code}\nload()`)))
   expect(places(findings)).toEqual([at('src/a.ts', LINE + 1, FLOATING)])
 })
+
+test.each(['// no default', '// No Default', '/* no default */'])(
+  'the comment %s does not complete a switch',
+  async (comment) => {
+    const source = snippet(`switch (kind) {\n  case 'a': break\n  ${comment}\n}`)
+    const { findings } = await runOxlint(setup(source))
+    expect(places(findings)).toEqual([at('src/a.ts', LINE, SWITCH)])
+  },
+)
 
 test('a missing export is a type error', async () => {
   const input = setup({
@@ -291,6 +301,25 @@ describe('throws', () => {
     await throwsWith(
       setup(sources),
       'oxlint always skips minified files (*.min.*), rename them or leave them out',
+    )
+  })
+
+  const report = (diagnostics) => JSON.stringify({ diagnostics, number_of_files: 1 })
+  const finding = { message: 'broken', filename: 'src/a.ts', labels: [] }
+
+  test.each([
+    ['with 1 and no findings', 1, []],
+    ['with 2', 2, []],
+    ['with 2 after a finding', 2, [finding]],
+  ])('when oxlint ends %s', async (_name, status, diagnostics) => {
+    const input = setup(snippet('load()'), {
+      'oxlint.js': `console.log(${JSON.stringify(report(diagnostics))})
+console.error('the reason')
+process.exitCode = ${status}
+`,
+    })
+    await withTools({ oxlint: join(input.root, 'oxlint.js') }, () =>
+      throwsWith(input, `oxlint ended with exit code ${status}`, 'the reason'),
     )
   })
 

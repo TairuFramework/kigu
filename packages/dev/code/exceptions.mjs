@@ -1,7 +1,8 @@
 import { readFileSync, realpathSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { join } from 'node:path'
 
-import { closeAfter } from './failures.mjs'
+import { closeAfter, IncompleteError } from './failures.mjs'
+import { relativePath } from './findings.mjs'
 import { closeCompiler, scanJS } from './js-comments.mjs'
 
 const RULE = 'exception'
@@ -12,7 +13,14 @@ const NO_NAME = 'name the rule'
 const ALLOW_FORM = `write // kigu-allow ${IGNORED}: <reason>`
 const MAY_HOLD = /-disable|kigu-allow/
 const DIRECTIVE = /^(?:(?:oxlint|eslint)-disable(?:-next-line|-line)?|kigu-allow)/
-const ALLOW = /^\/\/ kigu-allow ignored-result: \S/
+const ALLOW = /^\/\/ kigu-allow ignored-result: (?<reason>.*)/
+const VISIBLE = /(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}]/u
+const END_OF_NAMES = /--|(?<!\S)-(?=\s)/
+const LINE_BREAKS = [
+  ['a carriage return without a line feed', /\r(?!\n)/],
+  ['U+2028', /\u2028/],
+  ['U+2029', /\u2029/],
+]
 const ACCEPTED =
   /^\/\/\s*oxlint-disable-next-line\s+typescript\/([\w-]+)(?:\s+--(?:\s+(?<reason>.*))?)?\s*$/
 
@@ -27,10 +35,18 @@ function lineAt(text, offset) {
   return text.slice(0, offset).split('\n').length
 }
 
+function ruleNames(text) {
+  return text
+    .split(END_OF_NAMES, 1)[0]
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map(lastName)
+}
+
 function readDirective(text, { start, end }) {
   const value = text.slice(start, end).replaceAll('\u0085', ' ')
   const body = value.startsWith('//') ? value.slice(2) : value.slice(2, -2)
-  const content = body.replace(/^[/*]*/, '').trim()
+  const content = body.replace(/^[/*]*/, '').trimStart()
   const keyword = content.match(DIRECTIVE)?.[0]
   if (keyword === undefined) return
 
@@ -40,28 +56,41 @@ function readDirective(text, { start, end }) {
   return {
     value,
     keyword,
-    rest: content.slice(keyword.length),
+    names: ruleNames(content.slice(keyword.length)),
     line: lineAt(text, start),
     endLine: lineAt(text, end),
     alone: !before.trim() && !after.trim(),
   }
 }
 
-function readDirectives(path) {
-  const text = readFileSync(path, 'utf8')
-  if (!MAY_HOLD.test(text)) return []
-
-  return scanJS(path, text)
-    .comments.map((comment) => readDirective(text, comment))
-    .filter(Boolean)
+function isOurs({ keyword, names }) {
+  return keyword === 'kigu-allow' || names.length === 0 || names.some((name) => OUR_RULES.has(name))
 }
 
-function oxlintProblem({ value, rest, line, endLine }, unusedLines) {
-  const names = rest
-    .split('--')[0]
-    .split(/[\s,]+/)
+function lineBreakProblems(text) {
+  return LINE_BREAKS.flatMap(([name, pattern]) => {
+    const offset = text.search(pattern)
+    if (offset < 0) return []
+    return [
+      {
+        line: lineAt(text, offset),
+        message: `remove ${name} from this file, it shifts the line numbers`,
+      },
+    ]
+  })
+}
+
+function readComments(path) {
+  const text = readFileSync(path, 'utf8')
+  if (!MAY_HOLD.test(text)) return { directives: [], broken: [] }
+
+  const directives = scanJS(path, text)
+    .comments.map((comment) => readDirective(text, comment))
     .filter(Boolean)
-    .map(lastName)
+  return { directives, broken: directives.some(isOurs) ? lineBreakProblems(text) : [] }
+}
+
+function oxlintProblem({ value, names, line, endLine }, unusedLines) {
   if (names.length === 0) return NO_NAME
 
   const ours = names.find((name) => OUR_RULES.has(name))
@@ -71,7 +100,7 @@ function oxlintProblem({ value, rest, line, endLine }, unusedLines) {
   if (!OUR_RULES.has(accepted?.[1])) {
     return `write // oxlint-disable-next-line typescript/${ours} -- <reason>`
   }
-  if (!accepted.groups.reason) return NO_REASON
+  if (!VISIBLE.test(accepted.groups.reason ?? '')) return NO_REASON
   if (unusedLines.some((unused) => unused >= line && unused <= endLine)) return UNNEEDED
 }
 
@@ -84,7 +113,9 @@ function linesOfDirectives(directives) {
   return lines
 }
 
-function checkFile({ directives, findings, unusedLines, removed, isChecked }) {
+function checkFile({ directives, broken, findings, unusedLines, removed, isChecked }) {
+  if (broken.length > 0) return broken
+
   const taken = linesOfDirectives(directives)
   const problems = []
   for (const directive of directives) {
@@ -92,7 +123,7 @@ function checkFile({ directives, findings, unusedLines, removed, isChecked }) {
     if (keyword !== 'kigu-allow') {
       const message = oxlintProblem(directive, unusedLines)
       if (message) problems.push({ line, message })
-    } else if (!ALLOW.test(value)) {
+    } else if (!VISIBLE.test(value.match(ALLOW)?.groups.reason ?? '')) {
       problems.push({ line, message: ALLOW_FORM })
     } else {
       let target = endLine + 1
@@ -121,15 +152,12 @@ function judge({ root, files, checked = files, findings, unused }) {
   const realRoot = realpathSync(root)
   const removed = new Set()
   const added = []
-  const paths = files.map((path) => ({
-    path,
-    file: relative(realRoot, path).split(sep).join('/'),
-  }))
+  const paths = files.map((path) => ({ path, file: relativePath(realRoot, path) }))
   for (const { path, file } of paths.sort((a, b) => a.file.localeCompare(b.file))) {
     const isChecked = known.has(path)
     const unusedHere = unused.filter((entry) => entry.file === file)
     const problems = checkFile({
-      directives: readDirectives(path),
+      ...readComments(path),
       findings: findings.filter((finding) => finding.file === file),
       unusedLines: isChecked ? unusedHere.map(({ line }) => line) : [],
       removed,
@@ -147,5 +175,14 @@ function judge({ root, files, checked = files, findings, unused }) {
 }
 
 export function applyExceptions(input) {
-  return closeAfter(() => judge(input), closeCompiler)
+  let judged
+  try {
+    closeAfter(() => {
+      judged = judge(input)
+    }, closeCompiler)
+  } catch (cause) {
+    if (!judged) throw cause
+    throw new IncompleteError(judged, { cause })
+  }
+  return judged
 }

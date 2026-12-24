@@ -1,12 +1,14 @@
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { closeAfter, IncompleteError } from './failures.mjs'
+import { NO_PROJECT, relativePath } from './findings.mjs'
 import { isInside } from './select.mjs'
 import { isRunning } from './snapshots.mjs'
 
-const RULE = 'no-project'
 const MISSING = 'not part of a TypeScript project, add it to a tsconfig.json'
+const JSCONFIG =
+  'oxlint can use this file instead of the tsconfig.json, remove it or move its settings to a tsconfig.json'
 const knownAs = (name) => `the project knows this file only as ${name}, include it by this path`
 const NO_CHECK = 'noCheck hides type errors, remove it'
 const ERROR = 1
@@ -16,13 +18,17 @@ function realPath(path) {
   return existsSync(path) ? realpathSync(path) : path
 }
 
-function nearestConfig(root, file) {
-  if (!isInside(root, file)) return
+function nearestConfigs(root, file) {
+  const nearer = []
+  if (!isInside(root, file)) return { nearer }
 
   for (let folder = dirname(file); ; folder = dirname(folder)) {
     const config = join(folder, 'tsconfig.json')
-    if (existsSync(config)) return config
-    if (folder === root || folder === dirname(folder)) return
+    if (existsSync(config)) return { config, nearer }
+
+    const other = join(folder, 'jsconfig.json')
+    if (existsSync(other)) nearer.push(other)
+    if (folder === root || folder === dirname(folder)) return { nearer }
   }
 }
 
@@ -86,10 +92,11 @@ export function groupByProject({ api, root, files }) {
   const realRoot = realpathSync(root)
   const configs = new Map()
   const projects = new Map()
+  const reported = new Set()
   const findings = []
 
   function report(path, message) {
-    findings.push({ file: relative(realRoot, path), line: 1, rule: RULE, message })
+    findings.push({ file: relativePath(realRoot, path), line: 1, rule: NO_PROJECT, message })
   }
 
   function load(config) {
@@ -102,21 +109,18 @@ export function groupByProject({ api, root, files }) {
     return loaded
   }
 
-  function find(file, config, visited) {
-    if (visited.has(config)) return
-    visited.add(config)
-
-    const loaded = load(config)
-    if (loaded.invalid) return BROKEN
-    if (loaded.files.has(file)) return { config }
-
-    let result
-    for (const reference of loaded.references) {
-      const found = find(file, reference, visited)
-      if (found?.config) return found
-      result ??= found
+  function find(file, searched) {
+    let broken
+    for (const config of searched) {
+      const loaded = load(config)
+      if (loaded.invalid) {
+        broken = BROKEN
+        continue
+      }
+      if (loaded.files.has(file)) return { config }
+      for (const reference of loaded.references) searched.add(reference)
     }
-    return result
+    return broken
   }
 
   function findOtherName(file, searched) {
@@ -132,16 +136,20 @@ export function groupByProject({ api, root, files }) {
   }
 
   function locate(file, config) {
-    const searched = new Set()
-    return find(file, config, searched) ?? findOtherName(file, searched)
+    const searched = new Set([config])
+    return find(file, searched) ?? findOtherName(file, searched)
   }
 
   function place(file) {
     const path = isInside(realRoot, file) ? file : realpathSync(file)
-    const config = nearestConfig(realRoot, path)
+    const { config, nearer } = nearestConfigs(realRoot, path)
+    for (const other of nearer) {
+      if (!reported.has(other)) report(other, JSCONFIG)
+      reported.add(other)
+    }
     const found = config && locate(path, config)
     if (found === undefined) report(path, MISSING)
-    else if (found.name !== undefined) report(path, knownAs(relative(realRoot, found.name)))
+    else if (found.name !== undefined) report(path, knownAs(relativePath(realRoot, found.name)))
     else if (found !== BROKEN) {
       const list = projects.get(found.config)
       if (list) list.push(path)

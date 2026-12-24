@@ -76,6 +76,15 @@ test('reports a type error like tsc', () => {
   expect(result.status).toBe(expected.status)
 })
 
+test('checks with its own compiler when TSRS_BINARY names another', () => {
+  const root = project({ 'b.ts': invalid })
+  const env = { ...process.env, TSRS_BINARY: '/usr/bin/true', PATH: join(root, 'bin') }
+  const args = [cli, '--noEmit']
+  const result = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', env })
+  expect(result.stdout).toContain('TS2322')
+  expect(result.status).not.toBe(0)
+})
+
 test('passes arguments on', () => {
   const root = project({ 'b.ts': invalid, 'tsconfig.test.json': tsconfig(['a.ts']) })
   expect(run(root).status).not.toBe(0)

@@ -2,6 +2,7 @@ import { symlinkSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
+import { runOxlint } from '../code/oxlint.mjs'
 import { groupByProject } from '../code/projects.mjs'
 import { selectFiles } from '../code/select.mjs'
 import { loadCompiler } from '../toolchain.mjs'
@@ -9,6 +10,8 @@ import { project, temporaryFolder } from './project.mjs'
 
 const SOURCE = 'export const value = 1\n'
 const MISSING = 'not part of a TypeScript project, add it to a tsconfig.json'
+const JSCONFIG =
+  'oxlint can use this file instead of the tsconfig.json, remove it or move its settings to a tsconfig.json'
 const BASE_URL = "Option 'baseUrl' has been removed. Please remove it from your configuration."
 
 let api
@@ -171,9 +174,9 @@ describe('selectFiles', () => {
       'packages/a/src/shared/x.ts',
       'packages/linked/src/y.ts',
     ]
-    expect(local(root, selectFiles({ root }))).toEqual(all)
-    expect(local(root, selectFiles({ root, paths: ['packages/**/*.ts'] }))).toEqual(all)
-    expect(local(root, selectFiles({ root, paths: [join(root, 'packages/*/src')] }))).toEqual(all)
+    for (const paths of [[], ['packages/**/*.ts'], [join(root, 'packages/*/src')]]) {
+      expect(local(root, selectFiles({ root, paths }))).toEqual(all)
+    }
   })
 
   test('counts a file reached by two routes once', () => {
@@ -184,12 +187,16 @@ describe('selectFiles', () => {
     for (const entry of [
       join(root, 'packages/a/src/i.ts'),
       join(root, 'packages/*/src'),
-      'alias',
-      join(root, 'alias'),
+      join(real, 'packages/a/src'),
+      'packages/a/../a/src//i.ts',
+      './packages/a',
     ]) {
       expect(selectFiles({ root, also: [entry] }), entry).toEqual(once)
     }
-    expect(selectFiles({ root, paths: ['alias'] })).toEqual([join(real, 'alias/i.ts')])
+    const both = [join(real, 'alias/i.ts'), ...once]
+    for (const entry of ['alias', join(root, 'alias')]) {
+      expect(selectFiles({ root, also: [entry] }), entry).toEqual(both)
+    }
   })
 
   test('moves an absolute path onto the real root and keeps links inside it', () => {
@@ -254,6 +261,50 @@ describe('groupByProject', () => {
     })
   })
 
+  test('takes a direct reference before a nested one, as oxlint does', async () => {
+    const options = (compilerOptions) =>
+      json({
+        compilerOptions: { types: [], module: 'nodenext', ...compilerOptions },
+        include: ['src'],
+      })
+    const root = project({
+      'package.json': json({ type: 'module' }),
+      'packages/a/tsconfig.json': solution('./one.json', './two.json'),
+      'packages/a/one.json': solution('./deep.json'),
+      'packages/a/deep.json': options({ strict: false }),
+      'packages/a/two.json': options({ strict: true }),
+      'packages/a/src/index.ts': 'export const length = (text: string | null) => text.length\n',
+    })
+    const files = selectFiles({ root })
+    expect(group(root)).toEqual({
+      projects: { 'packages/a/two.json': ['packages/a/src/index.ts'] },
+      findings: [],
+    })
+    const { findings } = await runOxlint({ root, files })
+    expect(findings.map(({ rule }) => rule)).toEqual(['type-error'])
+  })
+
+  test('reports a file that is in the program only through an import, as oxlint leaves the project', async () => {
+    const root = project({
+      'package.json': json({ type: 'module' }),
+      'packages/a/tsconfig.json': json({
+        compilerOptions: { types: [], module: 'nodenext', strict: false },
+        files: ['src/index.ts'],
+      }),
+      'packages/a/src/index.ts': "export { length } from './length.js'\n",
+      'packages/a/src/length.ts': 'export const length = (text: string | null) => text.length\n',
+    })
+    const files = selectFiles({ root })
+    expect(group(root)).toEqual({
+      projects: { 'packages/a/tsconfig.json': ['packages/a/src/index.ts'] },
+      findings: [finding('packages/a/src/length.ts', MISSING)],
+    })
+    const { findings } = await runOxlint({ root, files })
+    expect(findings.map(({ file, rule }) => [file, rule])).toEqual([
+      ['packages/a/src/length.ts', 'type-error'],
+    ])
+  })
+
   test('survives references that point at each other', () => {
     const root = project({
       'packages/a/tsconfig.json': solution('./tsconfig.b.json'),
@@ -289,6 +340,53 @@ describe('groupByProject', () => {
         finding('packages/c/src/two.ts', MISSING),
       ],
     })
+  })
+
+  test('reports a jsconfig.json nearer than the tsconfig.json once', () => {
+    const root = project({
+      'tsconfig.json': include('packages'),
+      'packages/a/jsconfig.json': include('src'),
+      ...sources('packages/a/src/one.ts', 'packages/a/src/two.ts', 'packages/b/src/one.ts'),
+    })
+    expect(group(root)).toEqual({
+      projects: {
+        'tsconfig.json': [
+          'packages/a/src/one.ts',
+          'packages/a/src/two.ts',
+          'packages/b/src/one.ts',
+        ],
+      },
+      findings: [finding('packages/a/jsconfig.json', JSCONFIG)],
+    })
+  })
+
+  test('reports a jsconfig.json without any tsconfig.json', () => {
+    const root = project({
+      'packages/a/jsconfig.json': include('src'),
+      ...sources('packages/a/src/one.ts'),
+    })
+    expect(group(root)).toEqual({
+      projects: {},
+      findings: [
+        finding('packages/a/jsconfig.json', JSCONFIG),
+        finding('packages/a/src/one.ts', MISSING),
+      ],
+    })
+  })
+
+  test('accepts a jsconfig.json next to or above the tsconfig.json, as oxlint does', async () => {
+    const options = (strict) =>
+      json({ compilerOptions: { types: [], module: 'nodenext', strict }, include: ['src'] })
+    const root = project({
+      'package.json': json({ type: 'module' }),
+      'packages/jsconfig.json': json({ compilerOptions: { strict: false }, include: ['a/src'] }),
+      'packages/a/jsconfig.json': options(false),
+      'packages/a/tsconfig.json': options(true),
+      'packages/a/src/index.ts': 'export const length = (text: string | null) => text.length\n',
+    })
+    expect(group(root).findings).toEqual([])
+    const { findings } = await runOxlint({ root, files: selectFiles({ root }) })
+    expect(findings.map(({ rule }) => rule)).toEqual(['type-error'])
   })
 
   test('does not look above the root', () => {

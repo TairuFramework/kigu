@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { applyExceptions } from './code/exceptions.mjs'
+import { byPlace, HIDING_RULES, TYPE_ERROR } from './code/findings.mjs'
 import { runOxlint } from './code/oxlint.mjs'
 import { groupByProject } from './code/projects.mjs'
 import { checkResults } from './code/results.mjs'
@@ -14,7 +15,6 @@ import { loadCompiler } from './toolchain.mjs'
 const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>]'
 const BUILD_HINT =
   'Type errors hide other problems. If they come from an outdated build, build the packages and run this again.'
-const HIDING_RULES = ['type-error', 'typescript/tsconfig-error', 'no-project']
 
 function readArguments() {
   const { positionals, values } = parseArgs({
@@ -51,6 +51,10 @@ function stoppedFailure(error) {
   return resultFailure({ message: `the compiler stopped, run this again: ${error.message}` })
 }
 
+function uncleanFailure(part, error) {
+  return `${part} were checked, but the compiler did not stop cleanly, run this again: ${error.message}`
+}
+
 function checkProjects({ api, compiler, root, files }) {
   let findings = []
   try {
@@ -59,10 +63,16 @@ function checkProjects({ api, compiler, root, files }) {
     const ignored = checkResults({ api, compiler, root, projects: grouped.projects })
     const checked = new Set([...grouped.projects.values()].flat())
     const missed = files.find((file) => !checked.has(file))
-    if (missed && findings.length === 0) {
-      throw new Error(`${missed} is in no project, and the project lookup did not say so`)
+    const isLost = missed && findings.length === 0
+    return {
+      findings: [...findings, ...ignored],
+      checked,
+      failure: isLost
+        ? resultFailure({
+            message: `${missed} is in no project, and the project lookup did not say so`,
+          })
+        : undefined,
     }
-    return { findings: [...findings, ...ignored], checked }
   } catch (error) {
     return {
       findings: [...findings, ...(error.findings ?? [])],
@@ -85,7 +95,7 @@ async function findIgnoredResults({ root, files }) {
   try {
     api.close()
   } catch (error) {
-    return { ...results, failure: results.failure ?? stoppedFailure(error) }
+    return { ...results, failure: results.failure ?? uncleanFailure('Ignored results', error) }
   }
   return results
 }
@@ -101,12 +111,11 @@ function withExceptions({ root, files, checked, findings, unused }) {
   try {
     return { findings: applyExceptions({ root, files, checked, findings, unused }) }
   } catch (error) {
+    if (error.findings) {
+      return { findings: error.findings, failure: uncleanFailure('Exception comments', error) }
+    }
     return { findings, failure: `Exception comments were not checked: ${error.message}` }
   }
-}
-
-function byPlace(a, b) {
-  return a.file.localeCompare(b.file) || a.line - b.line || a.rule.localeCompare(b.rule)
 }
 
 function printFindings(findings) {
@@ -115,7 +124,7 @@ function printFindings(findings) {
   }
   const { size } = new Set(findings.map(({ file }) => file))
   console.error(`${findings.length} problems in ${size} files`)
-  if (findings.some(({ rule }) => rule === 'type-error')) console.error(BUILD_HINT)
+  if (findings.some(({ rule }) => rule === TYPE_ERROR)) console.error(BUILD_HINT)
 }
 
 async function check({ root, files }) {

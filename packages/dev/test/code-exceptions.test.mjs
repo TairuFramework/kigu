@@ -95,6 +95,62 @@ describe('oxlint comments', () => {
     expect(apply(lines(comment, 'load()'))).toEqual([])
   })
 
+  test.each([
+    '/* eslint-disable - text */',
+    '/* eslint-disable -\ttext */',
+    '/*\n oxlint-disable\n - text */',
+    '/* eslint-disable - */',
+    '/* eslint-disable - - text */',
+    `/* eslint-disable - ${FLOATING} */`,
+    `${NEXT_LINE} - text`,
+    `${NEXT_LINE} --- text`,
+    `${NEXT_LINE} , -- why`,
+  ])('asks %j to name the rule, because it disables everything', (comment) => {
+    expect(apply(lines(comment, 'load()'))).toEqual([exception(1, NAME)])
+  })
+
+  test('misses no comment that hides a problem from oxlint', async () => {
+    const texts = ['', '- text', '-text', '- - text', '-', ',', ', - text', '--- text', ': text']
+    texts.push('\u00a0- text', '\u2003-\u2003text', '\u0085-\u0085text', '\ufeff- text', '\v- text')
+    for (const end of [
+      '',
+      ' - text',
+      '- text',
+      ' -text',
+      ',- text',
+      '-- text',
+      ', text',
+      ' text',
+    ]) {
+      texts.push(`${FLOATING}${end}`, `no-console${end}`)
+    }
+    texts.push(`- ${FLOATING}`, `, ${FLOATING}`, `no-console,${FLOATING}`, `@${FLOATING}`)
+    const comments = texts.flatMap((text) => [
+      `/* eslint-disable ${text} */`,
+      `/* oxlint-disable\n${text}\n*/`,
+      `// eslint-disable ${text}`,
+      `// oxlint-disable-next-line ${text}`,
+    ])
+    const names = comments.map((_, index) => `src/${String(index).padStart(3, '0')}.ts`)
+    const root = project({
+      'package.json': '{"type":"module"}',
+      'tsconfig.json': '{"compilerOptions":{"types":[],"module":"nodenext"},"include":["src"]}',
+      ...Object.fromEntries(
+        names.map((name, index) => [
+          name,
+          lines('export {}', 'declare function load(): Promise<void>', comments[index], 'load()'),
+        ]),
+      ),
+    })
+    const files = names.map((name) => join(root, name))
+    const { findings } = await runOxlint({ root, files })
+    const judged = applyExceptions({ root, files, findings, unused: [] })
+    const silent = comments.filter((_, index) => !judged.some(({ file }) => file === names[index]))
+    expect(findings.length).toBeGreaterThan(20)
+    expect(findings.length).toBeLessThan(comments.length - 20)
+    expect(silent).toEqual([])
+  })
+
   test('leaves unused comments of other rules alone, on any of their lines', () => {
     const source = lines('/* oxlint-disable-next-line', ' no-console,', ' no-debugger */', 'a()')
     expect(apply(source, { unused: [unusedAt(1), unusedAt(2), unusedAt(3)] })).toEqual([])
@@ -150,6 +206,61 @@ describe('kigu-allow', () => {
       ignored(2),
       exception(1, ALLOW_FORM),
     ])
+  })
+})
+
+const INVISIBLE = [
+  '\u200b',
+  '\u2060',
+  '\u00ad',
+  '\u3164',
+  '\u2800',
+  '\ufe0f',
+  '\u202e',
+  '\u0301',
+  '\u{e0041}',
+]
+
+describe.each(INVISIBLE.map((text) => [text.codePointAt(0).toString(16), text]))(
+  'U+%s is not a reason',
+  (_code, text) => {
+    test('alone', () => {
+      expect(apply(lines(`${NEXT_LINE} ${FLOATING} -- ${text}`))).toEqual([exception(1, REASON)])
+      expect(
+        apply(lines(`// kigu-allow ignored-result: ${text}`, 'a()'), { findings: [ignored(2)] }),
+      ).toEqual([ignored(2), exception(1, ALLOW_FORM)])
+    })
+
+    test('but may stand in one', () => {
+      const source = lines(`// kigu-allow ignored-result: ${text}wichtig`, `${VALID}${text}`, 'a()')
+      expect(apply(source, { findings: [ignored(3)] })).toEqual([])
+    })
+  },
+)
+
+test('accepts a reason in any script', () => {
+  for (const reason of ['理由', 'причина', 'سبب', '#42']) {
+    expect(apply(lines(`${NEXT_LINE} ${FLOATING} -- ${reason}`, 'load()'))).toEqual([])
+  }
+})
+
+describe.each([
+  ['U+2028', '\u2028'],
+  ['U+2029', '\u2029'],
+  ['a carriage return without a line feed', '\r'],
+])('%s in a file with an exception', (name, character) => {
+  const message = `remove ${name} from this file, it shifts the line numbers`
+
+  test('is reported, and covers nothing', () => {
+    const source = lines('a()', ALLOW, `b("${character}")`, `c()${character}`)
+    expect(apply(source, { findings: [ignored(3)] })).toEqual([ignored(3), exception(3, message)])
+    expect(apply(lines(VALID, `load()${character};`))).toEqual([exception(2, message)])
+    expect(apply(`${character}${NEXT_LINE} - text\n`)).toEqual([exception(1, message)])
+  })
+
+  test('is left alone without one of our comments', () => {
+    const source = lines(`${NEXT_LINE} no-console`, `a()${character};`)
+    expect(apply(source)).toEqual([])
   })
 })
 

@@ -6,7 +6,7 @@
     "typescript/no-misused-promises": "error",
     "typescript/switch-exhaustiveness-check": [
       "error",
-      { "considerDefaultExhaustiveForUnions": true }
+      { "considerDefaultExhaustiveForUnions": true, "defaultCaseCommentPattern": "a^" }
     ]
   }
 }

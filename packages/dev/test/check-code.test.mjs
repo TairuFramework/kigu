@@ -43,11 +43,11 @@ function repo(files, options = { sozai: 'published' }) {
   return project({ ...all, ...files }, options)
 }
 
-function run(cwd, { args = [], cli = CLI, compiler = 'tsrs' } = {}) {
+function run(cwd, { args = [], cli = CLI, compiler = 'tsrs', env = {} } = {}) {
   const { status, stdout, stderr } = spawnSync(process.execPath, [cli, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, KIGU_COMPILER: compiler, NODE_PATH: '' },
+    env: { ...process.env, KIGU_COMPILER: compiler, NODE_PATH: '', ...env },
     maxBuffer: 64 * 1024 * 1024,
   })
   return { status, stdout, stderr }
@@ -73,6 +73,8 @@ function installed(fakes) {
 }
 
 const STOPPED = 'Ignored results were not checked: the compiler stopped, run this again: '
+
+const UNCLEAN = 'the compiler did not stop cleanly, run this again: '
 
 const KILL = `function kill(api) {
   process.kill(api.client.channel.child.pid, 'SIGKILL')
@@ -251,7 +253,7 @@ describe('when a part cannot run', () => {
         lost,
         `packages/z/src/z.ts:4 ${IGNORED}`,
         '5 problems in 4 files',
-        expect.stringContaining(STOPPED),
+        expect.stringContaining(`Ignored results were checked, but ${UNCLEAN}`),
       ])
     })
 
@@ -283,6 +285,24 @@ describe('when a part cannot run', () => {
     })
   })
 
+  test('keeps the finished exception check when only its compiler does not stop', () => {
+    const root = repo({
+      'packages/a/src/a.ts': code(ALLOW, 'save()', ALLOW, 'await load()', 'save()'),
+    })
+    const typescript = fakeCompiler(
+      "export class API extends real.API { close() { super.close(); throw new Error('stuck') } }",
+      'typescript',
+    )
+    expect(run(root, { cli: installed({ typescript }) })).toEqual(
+      failed(
+        `packages/a/src/a.ts:6 ${UNNEEDED}`,
+        `packages/a/src/a.ts:8 ${IGNORED}`,
+        '2 problems in 1 files',
+        `Exception comments were checked, but ${UNCLEAN}stuck`,
+      ),
+    )
+  })
+
   test('shows all findings when the exception check does not start', () => {
     const root = repo({ 'packages/a/src/a.ts': code('load()', 'save()', ALLOW, 'save()') })
     const typescript = fakeCompiler(NO_COMPILER, 'typescript')
@@ -298,7 +318,10 @@ describe('when a part cannot run', () => {
   })
 
   test('fails when a selected file was in no checked project and nothing says so', () => {
-    const root = repo({ 'packages/a/src/a.ts': GOOD, 'packages/b/src/b.ts': GOOD })
+    const root = repo({
+      'packages/a/src/a.ts': code('save()'),
+      'packages/b/src/b.ts': GOOD,
+    })
     const cli = installed({})
     const projects = join(dirname(cli), 'code/projects.mjs')
     renameSync(projects, join(dirname(projects), 'real-projects.mjs'))
@@ -314,6 +337,8 @@ export function groupByProject(input) {
     )
     expect(run(root, { cli })).toEqual(
       failed(
+        `packages/a/src/a.ts:4 ${IGNORED}`,
+        '1 problems in 1 files',
         `Ignored results were not checked: ${join(root, 'packages/b/src/b.ts')} is in no project, and the project lookup did not say so`,
       ),
     )
@@ -473,6 +498,45 @@ describe('exceptions', () => {
   })
 })
 
+describe('the environment', () => {
+  test.each(['/usr/bin/true', '/nowhere/tsrs'])('cannot replace the compiler by %s', (path) => {
+    const root = repo({ 'packages/a/src/a.ts': code('load()', 'save()') })
+    expect(run(root, { env: { TSRS_BINARY: path } })).toEqual(
+      failed(
+        `packages/a/src/a.ts:4 ${FLOATING}`,
+        `packages/a/src/a.ts:5 ${IGNORED}`,
+        '2 problems in 1 files',
+      ),
+    )
+  })
+
+  test('cannot replace the native part of oxlint', () => {
+    const root = repo({ 'packages/a/src/a.ts': GOOD })
+    const env = { NAPI_RS_NATIVE_LIBRARY_PATH: '/nowhere/oxlint.node', VP_VERSION: '1' }
+    expect(run(root, { env })).toEqual(passed(1))
+  })
+})
+
+test('fails for a jsconfig.json that hides errors from oxlint', () => {
+  const root = repo({
+    'packages/a/src/a.ts': 'export const a: number = "a"\n',
+    'packages/a/src/jsconfig.json': '{"compilerOptions":{"noCheck":true}}',
+  })
+  expect(run(root).stderr).toContain('packages/a/src/jsconfig.json:1 no-project oxlint can use')
+})
+
+test('checks a file with two names in the project of each name', () => {
+  const root = repo({ 'packages/a/src/a.ts': code('load()'), 'packages/b/src/b.ts': GOOD })
+  symlinkSync(join(root, 'packages/a/src'), join(root, 'packages/b/src/linked'), 'dir')
+  expect(run(root)).toEqual(
+    failed(
+      `packages/a/src/a.ts:4 ${FLOATING}`,
+      `packages/b/src/linked/a.ts:4 ${FLOATING}`,
+      '2 problems in 2 files',
+    ),
+  )
+})
+
 describe('arguments', () => {
   test('adds folders to the defaults, or checks only the given ones', () => {
     const root = repo({
@@ -540,6 +604,16 @@ describe('arguments', () => {
         stderr: `"${path}" is outside the root ${root}. Give a path inside it, or set --root to the repo of this path\n${USAGE}`,
       })
     }
+  })
+
+  test('a glob before the root is named as the reason', () => {
+    const root = repo({ 'packages/a/src/a.ts': GOOD })
+    const path = join(dirname(root), '*', 'packages/a/src')
+    expect(run(root, { args: [path] })).toEqual({
+      status: 2,
+      stdout: '',
+      stderr: `"${path}" has a glob before the root ${root}. Write the path up to the root without a glob\n${USAGE}`,
+    })
   })
 
   test('an unknown KIGU_COMPILER prints only the message', () => {
