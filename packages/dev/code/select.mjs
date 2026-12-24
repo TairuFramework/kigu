@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, matchesGlob, parse, relative, resolve, sep 
 const DEFAULTS = ['packages/*/src', 'apps/*/src']
 const SOURCE = /\.(?:ts|tsx|mts|cts)$/
 const LEFT_OUT = /\.(?:test|stories)\.|\.gen\.tsx?$|\.d\.(?:[^.]+\.)?[cm]?ts$/
+const PATTERN = /[*?[{(]/
 const SKIPPED_FOLDERS = ['__generated__', 'node_modules']
 
 function isSource(root, file) {
@@ -60,9 +61,10 @@ function* match(path, segments, parents = new Set()) {
       }
     }
     parents.delete(real)
-  } else if (existsSync(join(path, segment))) {
-    yield* match(join(path, segment), rest)
   } else {
+    if (existsSync(join(path, segment))) yield* match(join(path, segment), rest)
+    if (!PATTERN.test(segment)) return
+
     for (const child of list(path)) {
       if (matchesGlob(child.name, segment)) yield* match(child.path, rest)
     }
@@ -72,12 +74,25 @@ function* match(path, segments, parents = new Set()) {
 function expand(root, entry) {
   const base = isAbsolute(entry) ? parse(entry).root : root
   const segments = entry.slice(isAbsolute(entry) ? base.length : 0).split('/')
-  const matches = existsSync(resolve(root, entry))
-    ? [resolve(root, entry)]
-    : [...match(base, segments.filter(Boolean))]
-  return matches
+  return [...match(base, segments.filter(Boolean))]
     .flatMap((found) => (statPath(found)?.isDirectory() ? [...walk(found)] : [found]))
     .filter((file) => statPath(file)?.isFile() && isSource(root, file))
+}
+
+function onRealRoot({ entry, root, realRoot }) {
+  if (!isAbsolute(entry)) return entry
+
+  const inner = relative(resolve(root), entry)
+  return inner.split(sep)[0] === '..' ? entry : join(realRoot, inner)
+}
+
+function uniqueByRealPath(files) {
+  const unique = new Map()
+  for (const file of [...files].sort()) {
+    const real = realpathSync(file)
+    if (!unique.has(real) || file === real) unique.set(real, file)
+  }
+  return [...unique.values()].sort()
 }
 
 export function selectFiles({ root, paths = [], also = [] }) {
@@ -86,7 +101,7 @@ export function selectFiles({ root, paths = [], also = [] }) {
   const entries = paths.length === 0 ? [...DEFAULTS, ...also] : given
   const files = new Set()
   for (const entry of entries) {
-    const found = expand(realRoot, entry)
+    const found = expand(realRoot, onRealRoot({ entry, root, realRoot }))
     if (found.length === 0 && given.includes(entry)) {
       throw new Error(
         `No source files in "${entry}". Give a folder, a file or a glob with .ts, .tsx, .mts or .cts files that are not left out`,
@@ -94,5 +109,5 @@ export function selectFiles({ root, paths = [], also = [] }) {
     }
     for (const file of found) files.add(file)
   }
-  return [...files].sort()
+  return uniqueByRealPath(files)
 }

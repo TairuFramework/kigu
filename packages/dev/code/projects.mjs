@@ -3,6 +3,7 @@ import { dirname, join, relative, sep } from 'node:path'
 
 const RULE = 'no-project'
 const MISSING = 'not part of a TypeScript project, add it to a tsconfig.json'
+const NO_CHECK = 'noCheck hides type errors, remove it'
 const ERROR = 1
 const BROKEN = Symbol('broken')
 
@@ -30,24 +31,42 @@ function referencedConfig({ path }) {
     : path
 }
 
+function errorTexts(diagnostics) {
+  return diagnostics
+    .filter((diagnostic) => diagnostic.category === ERROR)
+    .map((diagnostic) => diagnostic.text)
+}
+
+function rootFiles(program) {
+  const known = new Set(program.getSourceFileNames())
+  const files = new Map()
+  for (const name of program.getRootFileNames()) {
+    if (known.has(name)) files.set(realPath(name), name)
+  }
+  return files
+}
+
 function readProject(api, config) {
   let snapshot
   try {
     snapshot = api.createSnapshot({ openProjects: [config] })
     const { program } = snapshot.getConfiguredProject(config)
-    const diagnostics = [
-      ...program.getConfigFileParsingDiagnostics(),
-      ...program.getProgramDiagnostics().filter((diagnostic) => diagnostic.fileName),
-    ]
-    const error = diagnostics.find((diagnostic) => diagnostic.category === ERROR)
-    if (error) return { error: error.text }
+    const parsing = program.getConfigFileParsingDiagnostics()
+    const programErrors = program.getProgramDiagnostics()
+    const invalid =
+      errorTexts([...parsing, ...programErrors.filter((diagnostic) => diagnostic.fileName)])
+        .length > 0
+    const problems = [...new Set(errorTexts([...parsing, ...programErrors]))]
+    if (invalid) return { invalid, problems }
 
+    if (program.getCompilerOptions().noCheck) problems.push(NO_CHECK)
     return {
-      files: new Set(program.getRootFileNames().map(realPath)),
+      problems,
+      files: rootFiles(program),
       references: (program.getProjectReferences() ?? []).map(referencedConfig),
     }
   } catch (error) {
-    return { error: error.message }
+    return { invalid: true, problems: [error.message] }
   } finally {
     snapshot?.dispose()
   }
@@ -68,7 +87,7 @@ export function groupByProject({ api, root, files }) {
     if (!loaded) {
       loaded = readProject(api, config)
       configs.set(config, loaded)
-      if (loaded.error !== undefined) report(config, loaded.error)
+      for (const problem of loaded.problems) report(config, problem)
     }
     return loaded
   }
@@ -78,13 +97,14 @@ export function groupByProject({ api, root, files }) {
     visited.add(config)
 
     const loaded = load(config)
-    if (loaded.error !== undefined) return BROKEN
-    if (loaded.files.has(file)) return config
+    if (loaded.invalid) return BROKEN
+    const name = loaded.files.get(file)
+    if (name !== undefined) return { config, name }
 
     let result
     for (const reference of loaded.references) {
       const found = find(file, reference, visited)
-      if (typeof found === 'string') return found
+      if (found?.config) return found
       result ??= found
     }
     return result
@@ -96,9 +116,9 @@ export function groupByProject({ api, root, files }) {
     const found = config && find(realpathSync(path), config, new Set())
     if (found === undefined) report(path, MISSING)
     else if (found !== BROKEN) {
-      const list = projects.get(found)
-      if (list) list.push(path)
-      else projects.set(found, [path])
+      const list = projects.get(found.config)
+      if (list) list.push(found.name)
+      else projects.set(found.config, [found.name])
     }
   }
 

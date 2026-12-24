@@ -32,8 +32,18 @@ function link(target, path) {
   return path
 }
 
+function expectSources(projects) {
+  for (const [config, list] of projects) {
+    const snapshot = api.createSnapshot({ openProjects: [config] })
+    const { program } = snapshot.getConfiguredProject(config)
+    for (const file of list) expect(program.getSourceFile(file), file).toBeDefined()
+    snapshot.dispose()
+  }
+}
+
 function group(root, files = selectFiles({ root })) {
   const { projects, findings } = groupByProject({ api, root, files })
+  expectSources(projects)
   const grouped = Object.fromEntries(
     [...projects].map(([config, list]) => [relative(root, config), local(root, list)]),
   )
@@ -164,6 +174,34 @@ describe('selectFiles', () => {
     expect(local(root, selectFiles({ root, paths: ['packages/**/*.ts'] }))).toEqual(all)
     expect(local(root, selectFiles({ root, paths: [join(root, 'packages/*/src')] }))).toEqual(all)
   })
+
+  test('counts a file reached by two routes once', () => {
+    const real = project(sources('packages/a/src/i.ts'))
+    const root = link(real, join(temporaryFolder(), 'linked'))
+    link(join(real, 'packages/a/src'), join(real, 'alias'))
+    const once = [join(real, 'packages/a/src/i.ts')]
+    for (const entry of [
+      join(root, 'packages/a/src/i.ts'),
+      join(root, 'packages/*/src'),
+      'alias',
+      join(root, 'alias'),
+    ]) {
+      expect(selectFiles({ root, also: [entry] }), entry).toEqual(once)
+    }
+    expect(selectFiles({ root, paths: ['alias'] })).toEqual([join(real, 'alias/i.ts')])
+  })
+
+  test('takes a name that exists and also works as a pattern as both', () => {
+    const root = project(sources('x/[ab].ts', 'x/a.ts', 'x/c.ts', 'y/[ab]/one.ts', 'y/b/two.ts'))
+    expect(local(root, selectFiles({ root, paths: ['x/[ab].ts'] }))).toEqual([
+      'x/[ab].ts',
+      'x/a.ts',
+    ])
+    expect(local(root, selectFiles({ root, paths: ['y/[ab]'] }))).toEqual([
+      'y/[ab]/one.ts',
+      'y/b/two.ts',
+    ])
+  })
 })
 
 describe('groupByProject', () => {
@@ -247,15 +285,19 @@ describe('groupByProject', () => {
   })
 
   test.each([
-    ['baseUrl', json({ compilerOptions: { baseUrl: '.' }, include: ['src'] }), BASE_URL],
-    ['broken JSON', '{"include":[', "']' expected."],
-    ['text that is not JSON', 'nope', "'{' expected."],
-    ['a missing extended package', json({ extends: '@no/pkg', include: ['src'] }), "'@no/pkg'"],
-    ['a missing extended file', json({ extends: './no.json', include: ['src'] }), 'no.json'],
-    ['a missing reference', solution('./no.json'), "no.json' not found."],
-    ['a missing reference folder', solution('./no'), 'not found.'],
-    ['an unknown option', json({ compilerOptions: { nope: 1 }, include: ['src'] }), "'nope'"],
-  ])('reports an invalid tsconfig: %s', (_name, config, message) => {
+    ['baseUrl', json({ compilerOptions: { baseUrl: '.' }, include: ['src'] }), [BASE_URL]],
+    ['broken JSON', '{"include":[', ["']' expected.", 'No inputs were found']],
+    [
+      'text that is not JSON',
+      'nope',
+      ["'{' expected.", "'}' expected.", 'Property assignment expected.'],
+    ],
+    ['a missing extended package', json({ extends: '@no/pkg', include: ['src'] }), ["'@no/pkg'"]],
+    ['a missing extended file', json({ extends: './no.json', include: ['src'] }), ['no.json']],
+    ['a missing reference', solution('./no.json'), ["no.json' not found."]],
+    ['a missing reference folder', solution('./no'), ['not found.']],
+    ['an unknown option', json({ compilerOptions: { nope: 1 }, include: ['src'] }), ["'nope'"]],
+  ])('reports an invalid tsconfig: %s', (_name, config, messages) => {
     const root = project({
       'packages/a/tsconfig.json': config,
       'packages/b/tsconfig.json': include('src'),
@@ -263,7 +305,9 @@ describe('groupByProject', () => {
     })
     expect(group(root)).toEqual({
       projects: { 'packages/b/tsconfig.json': ['packages/b/src/index.ts'] },
-      findings: [finding('packages/a/tsconfig.json', expect.stringContaining(message))],
+      findings: messages.map((message) =>
+        finding('packages/a/tsconfig.json', expect.stringContaining(message)),
+      ),
     })
   })
 
@@ -283,16 +327,41 @@ describe('groupByProject', () => {
     })
   })
 
-  test('keeps the files of a project with a type package that is not installed', () => {
+  test.each([
+    [
+      'type packages that are not installed',
+      { compilerOptions: { types: ['one', 'two'] }, include: ['src'] },
+      ["'one'", "'two'"],
+    ],
+    ['a listed file that does not exist', { files: ['src/index.ts', 'gone.ts'] }, ["gone.ts' not"]],
+    [
+      'noCheck',
+      { compilerOptions: { noCheck: true }, include: ['src'] },
+      ['noCheck hides type errors, remove it'],
+    ],
+  ])('reports and still groups a project with %s', (_name, config, messages) => {
     const root = project({
-      'packages/a/tsconfig.json': json({
-        compilerOptions: { types: ['nothing'] },
-        include: ['src'],
-      }),
+      'packages/a/tsconfig.json': json(config),
       ...sources('packages/a/src/index.ts'),
     })
     expect(group(root)).toEqual({
       projects: { 'packages/a/tsconfig.json': ['packages/a/src/index.ts'] },
+      findings: messages.map((message) =>
+        finding('packages/a/tsconfig.json', expect.stringContaining(message)),
+      ),
+    })
+  })
+
+  test('lists a linked file under the name its program knows', () => {
+    const root = project({
+      'packages/a/tsconfig.json': include('../../shared'),
+      ...sources('shared/x.ts'),
+    })
+    link(join(root, 'shared'), join(root, 'packages/a/src'))
+    const files = selectFiles({ root })
+    expect(local(root, files)).toEqual(['packages/a/src/x.ts'])
+    expect(group(root, files)).toEqual({
+      projects: { 'packages/a/tsconfig.json': ['shared/x.ts'] },
       findings: [],
     })
   })
