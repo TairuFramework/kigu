@@ -205,15 +205,17 @@ test('passes findings through and adds its own in the order of files and lines',
   ])
 })
 
-test('does not call a kigu-allow unneeded in a file whose results were not checked', () => {
+test('calls no comment unneeded in a file that was not checked', () => {
   const root = project({
-    'a.ts': lines(ALLOW, 'a()', '// kigu-allow'),
-    'b.ts': lines(ALLOW, 'b()'),
+    'a.ts': lines(ALLOW, 'a()', '// kigu-allow', VALID, 'a()'),
+    'b.ts': lines(ALLOW, 'b()', VALID, 'b()'),
   })
   const files = [join(root, 'a.ts'), join(root, 'b.ts')]
-  expect(applyExceptions({ root, files, checked: [files[1]], findings: [], unused: [] })).toEqual([
+  const unused = [unusedAt(4), unusedAt(3, 'b.ts')]
+  expect(applyExceptions({ root, files, checked: [files[1]], findings: [], unused })).toEqual([
     exception(3, ALLOW_FORM),
     exception(1, UNNEEDED, 'b.ts'),
+    exception(3, UNNEEDED, 'b.ts'),
   ])
 })
 

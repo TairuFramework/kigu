@@ -126,12 +126,14 @@ export function applyExceptions({ root, files, checked = files, findings, unused
   }))
   try {
     for (const { path, file } of paths.sort((a, b) => a.file.localeCompare(b.file))) {
+      const isChecked = known.has(path)
+      const unusedHere = unused.filter((entry) => entry.file === file)
       const problems = checkFile({
         directives: readDirectives(path),
         findings: findings.filter((finding) => finding.file === file),
-        unusedLines: unused.filter((entry) => entry.file === file).map((entry) => entry.line),
+        unusedLines: isChecked ? unusedHere.map(({ line }) => line) : [],
         removed,
-        isChecked: known.has(path),
+        isChecked,
       })
       for (const { line, message } of problems) added.push({ file, line, rule: RULE, message })
     }

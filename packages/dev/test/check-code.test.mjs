@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs'
+import { cpSync, mkdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, test } from 'vitest'
@@ -72,11 +72,13 @@ function installed(fakes) {
   return join(folder, 'check-code.mjs')
 }
 
-function fakeCompiler(sync) {
-  const real = realpathSync(dirname(findPackageJSON('tsrs', import.meta.url)))
+const NO_COMPILER = "export class API { constructor() { throw new Error('no compiler here') } }"
+
+function fakeCompiler(sync, name = 'tsrs') {
+  const real = realpathSync(dirname(findPackageJSON(name, import.meta.url)))
   return project({
     'package.json': JSON.stringify({
-      name: 'tsrs',
+      name,
       type: 'module',
       bin: { 'tsrs-lint': join(real, 'bin/tsrs-lint') },
       exports: { './package.json': './package.json', './sync': './sync.js', './ast': './ast.js' },
@@ -156,15 +158,49 @@ describe('when a part cannot run', () => {
 
   test('shows promises when the compiler does not start', () => {
     const root = repo({ 'packages/a/src/a.ts': source })
-    const tsrs = fakeCompiler(
-      "export class API { constructor() { throw new Error('no compiler here') } }",
-    )
+    const tsrs = fakeCompiler(NO_COMPILER)
     expect(run(root, { cli: installed({ tsrs }) })).toEqual(
       failed(
         `packages/a/src/a.ts:4 ${FLOATING}`,
         `packages/a/src/a.ts:7 ${FLOATING}`,
         '2 problems in 1 files',
         'Ignored results were not checked: no compiler here',
+      ),
+    )
+  })
+
+  test('shows all findings when the exception check does not start', () => {
+    const root = repo({ 'packages/a/src/a.ts': code('load()', 'save()', ALLOW, 'save()') })
+    const typescript = fakeCompiler(NO_COMPILER, 'typescript')
+    expect(run(root, { cli: installed({ typescript }) })).toEqual(
+      failed(
+        `packages/a/src/a.ts:4 ${FLOATING}`,
+        `packages/a/src/a.ts:5 ${IGNORED}`,
+        `packages/a/src/a.ts:7 ${IGNORED}`,
+        '3 problems in 1 files',
+        'Exception comments were not checked: no compiler here',
+      ),
+    )
+  })
+
+  test('fails when a selected file was in no checked project and nothing says so', () => {
+    const root = repo({ 'packages/a/src/a.ts': GOOD, 'packages/b/src/b.ts': GOOD })
+    const cli = installed({})
+    const projects = join(dirname(cli), 'code/projects.mjs')
+    renameSync(projects, join(dirname(projects), 'real-projects.mjs'))
+    writeFileSync(
+      projects,
+      `import * as real from './real-projects.mjs'
+export function groupByProject(input) {
+  const { projects } = real.groupByProject(input)
+  projects.delete([...projects.keys()].at(-1))
+  return { projects, findings: [] }
+}
+`,
+    )
+    expect(run(root, { cli })).toEqual(
+      failed(
+        `Ignored results were not checked: ${join(root, 'packages/b/src/b.ts')} is in no project, and the project lookup did not say so`,
       ),
     )
   })
@@ -249,6 +285,67 @@ describe('types', () => {
 })
 
 describe('exceptions', () => {
+  const comments = [
+    ALLOW_FLOATING,
+    'gone()',
+    ALLOW,
+    'gone()',
+    '// kigu-allow ignored-result',
+    'save()',
+    ALLOW_FLOATING.split(' -- ')[0],
+    'load()',
+  ]
+  const verdicts = [
+    'packages/a/src/a.ts:8 exception write // kigu-allow ignored-result: <reason>',
+    `packages/a/src/a.ts:9 ${IGNORED}`,
+    'packages/a/src/a.ts:10 exception add a reason after --',
+  ]
+
+  test('calls no comment unneeded when a type error may hide the problem', () => {
+    const root = repo({
+      'packages/a/src/a.ts': code(...comments, "import { gone } from './gone.js'"),
+      'packages/b/src/b.ts': code(ALLOW, 'await load()', ALLOW_FLOATING, 'await load()'),
+    })
+    expect(run(root)).toEqual(
+      failed(
+        ...verdicts,
+        "packages/a/src/a.ts:12 type-error TS2307: Cannot find module './gone.js' or its corresponding type declarations.",
+        '4 problems in 1 files',
+        BUILD_HINT,
+      ),
+    )
+  })
+
+  test('calls no comment unneeded when noCheck hides the type errors', () => {
+    const root = repo({
+      'packages/a/src/a.ts':
+        "import { gone } from './gone.js'\n// kigu-allow ignored-result: why\ngone()\n",
+      'packages/a/tsconfig.json': tsconfig({
+        compilerOptions: { strict: true, module: 'nodenext', types: [], noCheck: true },
+      }),
+    })
+    expect(run(root)).toEqual(
+      failed(
+        'packages/a/tsconfig.json:1 no-project noCheck hides type errors, remove it',
+        '1 problems in 1 files',
+      ),
+    )
+  })
+
+  test('calls no comment unneeded when types are missing in a project', () => {
+    const root = repo({
+      'packages/a/src/a.ts': code(ALLOW_FLOATING, 'await load()', ALLOW, 'await load()'),
+      'packages/b/src/b.ts': GOOD,
+      'packages/b/tsconfig.json': tsconfig({
+        compilerOptions: { strict: true, module: 'nodenext', target: 'esnext', types: ['nope'] },
+      }),
+    })
+    const { status, stderr } = run(root)
+    expect(status).toBe(1)
+    expect(stderr).toMatch(/^packages\/b\/tsconfig\.json:1 typescript\/tsconfig-error .*'nope'/m)
+    expect(stderr).not.toContain(UNNEEDED)
+  })
+
   test('fails for an oxlint comment that is not needed', () => {
     const root = repo({
       'packages/a/src/a.ts': code(ALLOW_FLOATING, 'load()', ALLOW_FLOATING, 'await load()'),
@@ -285,6 +382,25 @@ describe('arguments', () => {
         failed(`packages/a/src/a.ts:4 ${IGNORED}`, '1 problems in 1 files'),
       )
     }
+  })
+
+  test('finds unneeded comments in a linked or relative root', () => {
+    const root = repo({
+      'packages/a/src/a.ts': code(ALLOW, 'await load()', ALLOW_FLOATING, 'await load()'),
+    })
+    const folder = temporaryFolder()
+    symlinkSync(root, join(folder, 'link'), 'dir')
+    const expected = failed(
+      `packages/a/src/a.ts:4 ${UNNEEDED}`,
+      `packages/a/src/a.ts:6 ${UNNEEDED}`,
+      '2 problems in 1 files',
+    )
+    expect(run(folder, { args: ['--root', join(folder, 'link')] })).toEqual(expected)
+    expect(run(folder, { args: ['--root', 'link'] })).toEqual(expected)
+    expect(run(join(folder, 'link'))).toEqual(expected)
+    expect(run(join(root, 'packages/a'), { args: ['--root', '../..'] })).toEqual(expected)
+    const file = join(folder, 'link/packages/a/src/a.ts')
+    expect(run(folder, { args: ['--root', 'link', file] })).toEqual(expected)
   })
 
   test('fails on an empty selection', () => {

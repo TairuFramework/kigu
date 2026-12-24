@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { realpathSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { statSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { applyExceptions } from './code/exceptions.mjs'
@@ -14,6 +14,7 @@ import { loadCompiler } from './toolchain.mjs'
 const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>]'
 const BUILD_HINT =
   'Type errors hide other problems. If they come from an outdated build, build the packages and run this again.'
+const HIDING_RULES = ['type-error', 'typescript/tsconfig-error', 'no-project']
 
 function readArguments() {
   const { positionals, values } = parseArgs({
@@ -44,12 +45,16 @@ async function lint({ root, files }) {
 
 function checkProjects({ api, compiler, root, files }) {
   const { projects, findings } = groupByProject({ api, root, files })
-  const typed = [...projects.values()].flat()
   try {
     const ignored = checkResults({ api, compiler, root, projects })
-    return { findings: [...findings, ...ignored], typed, checked: typed }
+    const checked = new Set([...projects.values()].flat())
+    const missed = files.find((file) => !checked.has(file))
+    if (missed && findings.length === 0) {
+      throw new Error(`${missed} is in no project, and the project lookup did not say so`)
+    }
+    return { findings: [...findings, ...ignored], checked }
   } catch (error) {
-    return { findings, typed, checked: [], failure: resultFailure(error) }
+    return { findings, failure: resultFailure(error) }
   }
 }
 
@@ -67,14 +72,15 @@ async function findIgnoredResults({ root, files }) {
       api.close()
     }
   } catch (error) {
-    return { findings: [], typed: files, checked: [], failure: resultFailure(error) }
+    return { findings: [], failure: resultFailure(error) }
   }
 }
 
-function unusedIn({ root, typed, unused }) {
-  const realRoot = realpathSync(root)
-  const known = new Set(typed)
-  return unused.filter(({ file }) => known.has(join(realRoot, file)))
+function filesWithKnownNeed({ linted, results }) {
+  const complete = !linted.failure && !results.failure
+  const findings = [...linted.findings, ...results.findings]
+  const hidden = findings.some(({ rule }) => HIDING_RULES.includes(rule))
+  return complete && !hidden ? results.checked : []
 }
 
 function withExceptions({ root, files, checked, findings, unused }) {
@@ -111,9 +117,9 @@ async function check({ root, files }) {
   const { findings, failure } = withExceptions({
     root,
     files,
-    checked: results.checked,
+    checked: filesWithKnownNeed({ linted, results }),
     findings: [...linted.findings, ...results.findings],
-    unused: unusedIn({ root, typed: results.typed, unused: linted.unused }),
+    unused: linted.unused,
   })
   const failures = [linted.failure, results.failure, failure].filter(Boolean)
   if (findings.length > 0) printFindings(findings)
