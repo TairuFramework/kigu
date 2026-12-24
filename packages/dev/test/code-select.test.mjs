@@ -26,6 +26,7 @@ const solution = (...paths) => json({ files: [], references: paths.map((path) =>
 const sources = (...paths) => Object.fromEntries(paths.map((path) => [path, SOURCE]))
 const local = (root, files) => files.map((file) => relative(root, file))
 const finding = (file, message) => ({ file, line: 1, rule: 'no-project', message })
+const onlyAs = (path) => `the project knows this file only as ${path}, include it by this path`
 
 function link(target, path) {
   symlinkSync(target, path, 'dir')
@@ -352,7 +353,7 @@ describe('groupByProject', () => {
     })
   })
 
-  test('lists a linked file under the name its program knows', () => {
+  test('reports a linked file that its project knows only by another path', () => {
     const root = project({
       'packages/a/tsconfig.json': include('../../shared'),
       ...sources('shared/x.ts'),
@@ -361,7 +362,31 @@ describe('groupByProject', () => {
     const files = selectFiles({ root })
     expect(local(root, files)).toEqual(['packages/a/src/x.ts'])
     expect(group(root, files)).toEqual({
-      projects: { 'packages/a/tsconfig.json': ['shared/x.ts'] },
+      projects: {},
+      findings: [finding('packages/a/src/x.ts', onlyAs('shared/x.ts'))],
+    })
+  })
+
+  test.each([
+    [
+      'one project includes both paths',
+      { 'packages/a/tsconfig.json': include('src', '../../shared') },
+      'packages/a/tsconfig.json',
+    ],
+    [
+      'a later reference includes it',
+      {
+        'packages/a/tsconfig.json': solution('./tsconfig.real.json', './tsconfig.link.json'),
+        'packages/a/tsconfig.real.json': include('../../shared'),
+        'packages/a/tsconfig.link.json': include('src'),
+      },
+      'packages/a/tsconfig.link.json',
+    ],
+  ])('groups a linked file by its own path when %s', (_name, configs, config) => {
+    const root = project({ ...configs, ...sources('shared/x.ts') })
+    link(join(root, 'shared'), join(root, 'packages/a/src'))
+    expect(group(root)).toEqual({
+      projects: { [config]: ['packages/a/src/x.ts'] },
       findings: [],
     })
   })

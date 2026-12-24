@@ -3,6 +3,7 @@ import { dirname, join, relative, sep } from 'node:path'
 
 const RULE = 'no-project'
 const MISSING = 'not part of a TypeScript project, add it to a tsconfig.json'
+const knownAs = (name) => `the project knows this file only as ${name}, include it by this path`
 const NO_CHECK = 'noCheck hides type errors, remove it'
 const ERROR = 1
 const BROKEN = Symbol('broken')
@@ -39,11 +40,12 @@ function errorTexts(diagnostics) {
 
 function rootFiles(program) {
   const known = new Set(program.getSourceFileNames())
-  const files = new Map()
-  for (const name of program.getRootFileNames()) {
-    if (known.has(name)) files.set(realPath(name), name)
-  }
-  return files
+  return new Set(program.getRootFileNames().filter((name) => known.has(name)))
+}
+
+function otherName(names, file) {
+  const real = realpathSync(file)
+  return [...names].find((name) => realPath(name) === real)
 }
 
 function readProject(api, config) {
@@ -98,14 +100,14 @@ export function groupByProject({ api, root, files }) {
 
     const loaded = load(config)
     if (loaded.invalid) return BROKEN
-    const name = loaded.files.get(file)
-    if (name !== undefined) return { config, name }
+    if (loaded.files.has(file)) return { config }
 
-    let result
+    const name = otherName(loaded.files, file)
+    let result = name === undefined ? undefined : { name }
     for (const reference of loaded.references) {
       const found = find(file, reference, visited)
       if (found?.config) return found
-      result ??= found
+      if (found === BROKEN || result === undefined) result = found
     }
     return result
   }
@@ -113,12 +115,13 @@ export function groupByProject({ api, root, files }) {
   for (const file of files) {
     const path = isInside(realRoot, file) ? file : realpathSync(file)
     const config = nearestConfig(realRoot, path)
-    const found = config && find(realpathSync(path), config, new Set())
+    const found = config && find(path, config, new Set())
     if (found === undefined) report(path, MISSING)
+    else if (found.name !== undefined) report(path, knownAs(relative(realRoot, found.name)))
     else if (found !== BROKEN) {
       const list = projects.get(found.config)
-      if (list) list.push(found.name)
-      else projects.set(found.config, [found.name])
+      if (list) list.push(path)
+      else projects.set(found.config, [path])
     }
   }
 
