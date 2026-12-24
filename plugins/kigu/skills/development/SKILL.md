@@ -21,10 +21,11 @@ All repos use pnpm workspaces with Turbo for build orchestration.
 ### Compilation
 - SWC compiles JavaScript, not tsc. TypeScript is type checking + declaration generation only (strict, ES2025).
 - Generated files land in `lib/` and are never edited.
+- `kigu-types` runs everyday type checks with tsrs, a faster compiler that follows one TypeScript version. Builds keep `tsc`.
 - `tsc` is TypeScript 7. Code that needs the compiler API imports it from `typescript/sync` and `typescript/ast`.
 
 ### Turbo graph
-- `test:types` depends on `^build:types` only, not on the package's own `build:types`.
+- `test:types` depends on `^build:types` and on the package's own `build:types`. This way, `tsc` still checks all sources.
 - `build:types` and `build:js` exclude tests and test configs from `inputs`, so editing a test does not rebuild dependents.
 
 ### Standard scripts
@@ -36,10 +37,13 @@ Every package has these where applicable:
 | `build:clean` | Remove build artifacts |
 | `build:js` | JavaScript compilation via SWC |
 | `build:types` | TypeScript declaration generation |
-| `test:types` | Type checking via tsc |
+| `test:types` | Type checking via kigu-types |
 | `test:unit` | Unit tests via Vitest |
+| `check:code` | Promises, switches and results via kigu-check-code (repo root only) |
 
-Root commands: `pnpm run build`, `pnpm run build:types`, `pnpm run build:js`, `pnpm run lint`.
+Root commands: `pnpm run build`, `pnpm run build:types`, `pnpm run build:js`, `pnpm run lint`,
+`pnpm run check:code`. Run `check:code` after a build, because outdated types hide problems.
+The `kigu:conventions` skill says how to fix its findings.
 
 ## Testing
 
@@ -61,7 +65,9 @@ Shared across all stack repos, pinned via `@kigu/dev`:
 | pnpm | Package management (catalog for shared deps) |
 | Turbo | Build orchestration |
 | SWC | JavaScript compilation |
-| TypeScript | Type checking + declarations (strict, ES2025) |
+| TypeScript | Declarations, and type checking in builds (strict, ES2025) |
+| tsrs | Everyday type checking |
+| oxlint | Promise and switch rules, through `kigu-check-code` only |
 
 ## Debugging
 

@@ -237,6 +237,72 @@ Never mark an error rebuilt from a peer as public.
 
 ---
 
+## 1.2. Promises and results
+
+`kigu-check-code` fails on unhandled promises, incomplete switches and ignored results.
+Handle the failure first. Write an exception only when the code is right and the check is wrong.
+WARNING -- never add `void` or an empty `catch` only to silence the check. The failure stays and nobody sees it.
+
+### Promises
+- Wait with `await`, or return the promise.
+- When nothing can wait, handle the error with `.catch(handler)`.
+- Use `void` only if the function called handles its own errors. The same applies in a callback.
+
+```typescript
+// Correct
+await load()
+load().catch(reportError)
+
+// Correct only if refresh() handles its own errors
+onClick(() => void refresh())
+
+// Incorrect
+load()
+onClick(async () => { await load() })
+```
+
+### Switches
+- For our own types, list every case and write no `default`. A new case then fails the check at every `switch` that must change.
+- For values from another device, raw payloads and parsed documents, write a `default`.
+  A newer version can send a case that the type does not list, and the check cannot see that.
+  A parser that maps unknown values first also works.
+
+### Results
+A `Result`, `AsyncResult` or `Execution` carries its failure in the value. `void`, `await` alone and `.catch()` do not handle it.
+
+- **Use it.** Return it, or check it before you read the value. Use `isOK()` or `isError()`, or `ok` in versions with typed failures.
+- **Drop it** only if the failure does not matter, and say so in the code:
+  - `save().or(undefined)`, with `await` for an `AsyncResult`.
+  - `await execution.recover(() => Result.ok(undefined))` for an `Execution`.
+- These two forms need the versions of `@sozai/result` and `@sozai/execution` with typed failures.
+  In earlier versions, there is no `recover()` and `or()` takes only a value of the same type, such as `await execution.or(0)`.
+- A `Result` with the failure type `never` may be ignored. An `AsyncResult` or `Execution` always needs `await`, because an `Execution` does not run without it.
+
+```typescript
+// Correct
+const saved = await saveAsync()
+if (saved.isError()) return saved
+
+// Incorrect -- the failure is lost
+await saveAsync()
+void saveAsync()
+onClick(() => save())
+```
+
+### Exceptions
+Write the comment on the line before the code, with the reason why the code is safe:
+
+```typescript
+// oxlint-disable-next-line typescript/no-floating-promises -- <reason>
+// kigu-allow ignored-result: <reason>
+```
+
+The first form also takes `typescript/no-misused-promises` and `typescript/switch-exhaustiveness-check`, one rule per comment.
+If one line needs both forms, write `kigu-allow` first.
+The check rejects other forms, missing reasons and comments that are no longer needed.
+
+---
+
 ## 2. Formatting
 
 All repos use **Biome** for linting and formatting. Configuration lives in the repo root.

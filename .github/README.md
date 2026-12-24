@@ -37,6 +37,9 @@ jobs:
 `error-codes-check` runs `pnpm exec kigu-check-error-codes check` after the comment check and defaults to `false`.
 It requires `@kigu/dev` 0.4.2 or later and a root `error-codes.json`.
 
+`code-check` runs `pnpm run check:code` after the error code check and defaults to `false`.
+It requires a root `check:code` script that runs `kigu-check-code`, and `@kigu/dev` 0.4.3 or later.
+
 Each Node version runs three jobs. `build` installs, builds, lints and runs the optional checks.
 `unit` and `integration` wait for it, then run in parallel. Their setup restores the turbo cache
 that `build` saved for the commit, so the build replays instead of compiling again.

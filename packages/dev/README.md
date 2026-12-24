@@ -1,7 +1,7 @@
 # @kigu/dev
 
-One devDependency that brings the whole toolchain (Biome, SWC, TypeScript,
-Turbo, Vitest, tsx, del-cli) and the shared configs in one package, so the
+One devDependency that brings the whole toolchain (Biome, SWC, TypeScript, tsrs,
+oxlint, Turbo, Vitest, tsx, del-cli) and the shared configs in one package, so the
 tools and the configs they drive stay in sync.
 
 ```jsonc
@@ -29,6 +29,108 @@ TypeScript 6 API must declare `@typescript/typescript6` itself. That package als
 
 TypeScript 7 rejects `baseUrl` and `moduleResolution: node`. Write `paths` entries relative to
 the tsconfig (`"./packages/*"`) and use `nodenext` or `bundler`.
+
+## Type checks
+
+`kigu-types` checks types with tsrs, a faster compiler that follows one TypeScript version.
+It passes its arguments on. Use it in `test:types` and keep `tsc` in the build scripts:
+
+```json
+{
+  "scripts": {
+    "build:types": "tsc --emitDeclarationOnly",
+    "test:types": "kigu-types --noEmit"
+  }
+}
+```
+
+Run the package's own `build:types` before `test:types`, so that `tsc` still checks all sources.
+With Turbo, `test:types` depends on `["^build:types", "build:types"]`.
+
+`@kigu/dev` pins the versions of both compilers.
+`kigu-types` fails if the `tsc` on the `PATH` has another version than tsrs follows. A repo that declares
+`typescript` itself must use the version that the message names.
+A new TypeScript version has to wait until a tsrs version follows it.
+
+If tsrs has a bug, a release of `@kigu/dev` moves every repo back to TypeScript itself:
+
+1. In `toolchain.mjs`, change the default compiler from `tsrs` to `typescript`.
+2. In `package.json`, move `oxlint-tsgolint` from `devDependencies` to `dependencies`.
+
+This changes both `kigu-types` and `kigu-check-code`. To compare the two compilers in one package,
+run `KIGU_COMPILER=typescript kigu-types --noEmit`. The variable does not work for
+`kigu-check-code` in other repos, because `oxlint-tsgolint` is not installed there.
+
+## Code check
+
+`kigu-check-code` finds failures that code ignores and that the compiler accepts.
+
+```
+kigu-check-code [paths...] [--also <dir>]... [--root <dir>]
+```
+
+Without paths, it checks `packages/*/src` and `apps/*/src`. Paths replace these folders, and
+`--also` adds to them. Both accept folders, files and globs relative to the root.
+`--root` defaults to the current directory. Tests (`*.test.*`), stories (`*.stories.*`),
+declaration files and generated files (`*.gen.ts`, `*.gen.tsx`, `__generated__`) are left out.
+
+Build the packages first, because the check needs current types. Add a `check:code` script at the
+repo root that runs `kigu-check-code`, and run it before committing.
+Enable `code-check: true` on the reusable build-test workflow to run the script in CI.
+
+### What it reports
+
+Each finding is one line with the file, line, rule and what to do. Any finding fails the command.
+
+| Rule | Reports | Fix |
+|------|---------|-----|
+| `typescript/no-floating-promises` | A promise that nobody waits for: `load()` | `await` it, return it, or handle the error with `.catch(handler)` |
+| `typescript/no-misused-promises` | An `async` function where the caller does not wait: `onClick={async () => …}` | Handle the errors inside, then write `() => void load()` |
+| `typescript/switch-exhaustiveness-check` | A `switch` without all cases and without a `default` | Add the missing cases |
+| `ignored-result` | A dropped `Result`, `AsyncResult` or `Execution`: `save()`, `await saveAsync()`, `void execution`, `onClick={save}` | Return it, check it, or drop it with `or()` or `recover()` |
+| `type-error` | A type error in a checked file, because the other rules find nothing without types | Build the packages, then fix what is left |
+| `no-project`, `typescript/tsconfig-error` | A file outside every TypeScript project, or a `tsconfig.json` with an error or `noCheck` | Fix the `tsconfig.json` |
+| `exception` | An exception comment that is wrong or no longer needed | Do what the message says |
+
+`void load()` passes, and is right only if `load` handles its own errors. `void` does not help for
+a result, because the failure is in the value. A `Result` whose failure type is `never` may be
+dropped. An `AsyncResult` or `Execution` must always be awaited, because an
+`Execution` does not run otherwise.
+The `kigu:conventions` skill has examples of the right code. It says when a `switch` needs a
+`default`, and what to do if the installed version has no `recover()`.
+
+An oxlint configuration or ignore file in the repo changes nothing.
+
+### Exceptions
+
+Fix the code first. If it is right as it is, write a comment on the line before, with a reason:
+
+```ts
+// oxlint-disable-next-line typescript/no-floating-promises -- <reason>
+// kigu-allow ignored-result: <reason>
+```
+
+The first form works for the three `typescript/` rules that check promises and switches, with one
+rule in each comment. The second covers every ignored result that starts on the next line.
+If one line needs both, write `kigu-allow` first.
+
+These fail: a missing reason, a comment that is no longer needed, any other form for these rules
+(such as `eslint-disable` or a block comment), and a disable comment that names no rule.
+Comments about other rules are left alone. `kigu-check-comments` accepts both forms.
+
+While there are type errors, the check does not say that an exception is no longer needed, because a
+missing type can hide the finding that the exception covers.
+
+### What it does not find
+
+- A result that is stored and never read, or that stays inside an array or object:
+  `await Promise.all([saveAsync()])`.
+- A result that is only checked for success, without code for the failure.
+- `saveAsync().then(() => {}, () => {})`, `save() as unknown` and `save() && log()`.
+- A callback that is assigned later, such as `target.onDone = save`. Only `on…` properties of the
+  platform's own types are checked, such as `window.onload`.
+- A callback passed to a timer under another name, such as `const later = setTimeout`.
+  The same can happen with `addEventListener`.
 
 ## Skills check
 
