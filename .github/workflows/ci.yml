@@ -39,3 +39,6 @@ jobs:
 
       - name: Check skills
         run: pnpm run check:skills
+
+      - name: Test
+        run: pnpm run test
