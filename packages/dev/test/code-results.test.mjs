@@ -1,0 +1,503 @@
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, symlinkSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
+
+import { groupByProject } from '../code/projects.mjs'
+import { checkResults } from '../code/results.mjs'
+import { project, temporaryFolder } from './project.mjs'
+import { bad, good, prelude } from './results-cases.mjs'
+
+const RULE = 'ignored-result'
+const ADVICE = 'use the result, or drop it with or() or recover()'
+const OPEN = 'export async function run<T extends R>(generic: () => T) {'
+
+const NEXT = `import { type AsyncResult, ErrorResult, OKResult, type Result } from '@sozai/result'
+type R = Result<number, 'busy'>
+declare function save(): R
+declare function saveAsync(): Promise<R>
+declare const held: Promise<R>
+declare const ok: boolean
+declare function on(cb: () => void): void
+`
+
+const PUBLISHED = `import { lazy } from '@sozai/async'
+import type { AsyncResult, Result } from '@sozai/result'
+declare function save(): Result<number>
+declare function saveAsync(): Promise<Result<number>>
+declare function later(): AsyncResult<number>
+declare function safe(): Result<number, never>
+declare function safeAsync(): Promise<Result<number, never>>
+const delayed = () => lazy(saveAsync)
+`
+
+const tsconfig = (options = {}) =>
+  JSON.stringify({
+    compilerOptions: {
+      strict: true,
+      module: 'nodenext',
+      target: 'esnext',
+      jsx: 'preserve',
+      types: [],
+      noEmit: true,
+    },
+    include: ['src'],
+    ...options,
+  })
+
+function sources(files, options) {
+  return project(
+    { 'package.json': '{"type":"module"}', 'tsconfig.json': tsconfig(), ...files },
+    options,
+  )
+}
+
+const inside = (statements) => `${prelude}${OPEN}\n${statements.join('\n')}\n}\n`
+const FIRST = inside([]).split('\n').length - 2
+const message = (code) => `${code}: ${ADVICE}`
+
+describe.each(['tsrs', 'typescript'])('with %s', (name) => {
+  let api
+  let compiler
+
+  beforeAll(async () => {
+    const [{ API, TypeFlags }, ts] = await Promise.all([
+      import(`${name}/sync`),
+      import(`${name}/ast`),
+    ])
+    compiler = { API, TypeFlags, ts }
+    api = new API()
+  })
+
+  afterAll(() => api.close())
+
+  const check = (root, projects) => checkResults({ api, compiler, root, projects })
+
+  function checkFiles(root, paths) {
+    const files = paths.map((path) => join(root, path))
+    const { projects, findings } = groupByProject({ api, root, files })
+    expect(findings).toEqual([])
+    return check(root, projects)
+  }
+
+  function compiles(root) {
+    const cli = resolve(import.meta.dirname, '../types.mjs')
+    const { status, stdout, stderr } = spawnSync(process.execPath, [cli, '--noEmit'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, KIGU_COMPILER: name, PATH: '' },
+    })
+    expect(`${stdout}${stderr}`).toBe('')
+    expect(status).toBe(0)
+  }
+
+  function linesOf(start, statements, sozai = 'next') {
+    const root = sources({ 'src/a.ts': `${start}${statements.join('\n')}\n` }, { sozai })
+    compiles(root)
+    const first = start.split('\n').length
+    return checkFiles(root, ['src/a.ts']).map(({ file, line, rule }) => {
+      expect({ file, rule }).toEqual({ file: 'src/a.ts', rule: RULE })
+      return statements[line - first]
+    })
+  }
+
+  function expectReported(statements, sozai) {
+    expect(linesOf(sozai === 'published' ? PUBLISHED : NEXT, statements, sozai)).toEqual(statements)
+  }
+
+  function expectAccepted(statements, sozai) {
+    expect(linesOf(sozai === 'published' ? PUBLISHED : NEXT, statements, sozai)).toEqual([])
+  }
+
+  describe('case files', () => {
+    const root = () =>
+      sources({ 'src/bad.tsx': inside(bad), 'src/good.tsx': inside(good) }, { sozai: 'next' })
+
+    test('both case files compile', () => compiles(root()))
+
+    test('reports every bad statement and no other', () => {
+      expect(bad).toHaveLength(29)
+      const findings = checkFiles(root(), ['src/bad.tsx'])
+      expect(findings.map(({ file, line, rule }) => ({ file, line, rule }))).toEqual(
+        bad.map((_, index) => ({ file: 'src/bad.tsx', line: FIRST + index, rule: RULE })),
+      )
+      expect(findings.slice(0, 5).map((finding) => finding.message)).toEqual([
+        message('save()'),
+        message('later()'),
+        message('await saveAsync()'),
+        message('exec()'),
+        message('exec()'),
+      ])
+    })
+
+    test('reports nothing in the good file', () => {
+      expect(checkFiles(root(), ['src/good.tsx'])).toEqual([])
+    })
+  })
+
+  describe('published packages', () => {
+    test('reports results of the published packages', () => {
+      expectReported(['save()', 'await saveAsync()', 'later()'], 'published')
+    })
+
+    test('accepts a published result that cannot fail', () => {
+      expectAccepted(['safe()', 'await safeAsync()'], 'published')
+    })
+
+    test('reports an execution, and a result inside a safe one', () => {
+      expectReported(
+        [
+          "new (await import('@sozai/execution')).Execution(() => 1)",
+          'void (null as unknown as Result<Result<number>, never>)',
+        ],
+        'published',
+      )
+    })
+
+    test('sees through a lazy promise', () => {
+      expectReported(['void delayed()', 'await delayed()'], 'published')
+    })
+  })
+
+  describe('overloads', () => {
+    const start = `${NEXT}declare function choose(x: string): void
+declare function choose(x: number): R
+declare function long(x: string, y: string): void
+declare function long(x: string): R
+declare function rest(...x: Array<number>): void
+declare function rest(...x: Array<string>): R
+declare function generic<T extends string>(x: T): R
+declare function generic(x: number): void
+declare function both<T>(x: Array<T>): R
+declare function both<T>(x: Set<T>): R
+declare function optional(x: string, y?: number): R
+declare function optional(x: string): void
+declare function onString(cb: (x: string) => void): void
+declare function onNumber(cb: (x: number) => void): void
+declare function onList(cb: (x: Array<string>) => void): void
+declare function onMany(cb: (...x: Array<string>) => void): void
+`
+
+    test('uses the overload that is called', () => {
+      const reported = [
+        'onNumber(choose)',
+        'onString(long)',
+        'onString(rest)',
+        'onMany(rest)',
+        'onString(generic)',
+        'onList(both)',
+        'onString(optional)',
+      ]
+      const accepted = ['onString(choose)', 'onNumber(rest)', 'onNumber(generic)']
+      expect(linesOf(start, [...reported, ...accepted])).toEqual(reported)
+    })
+  })
+
+  describe('dropped values', () => {
+    test('finds every value that is lost', () => {
+      const statements = [
+        'cached() ?? save()',
+        'ok || save()',
+        'const one = (save(), 1)',
+        'save()!',
+        'save() satisfies R',
+        'for (save(); ok; ) break',
+        'for (; ok; save()) break',
+        'async function wait<T extends R>(p: () => Promise<T>) { await p() }',
+        'loop()',
+        'await held',
+        'void held',
+        'saveAsync().catch(untyped)',
+        'await saveAsync().catch(untyped)',
+      ]
+      const start = `${NEXT}declare function cached(): number | undefined
+type Loop = OKResult<Loop | R>
+declare function loop(): Loop
+declare function untyped(error: unknown): any
+`
+      expect(linesOf(start, statements)).toEqual(statements)
+    })
+
+    test('reports both sides of ??', () => {
+      const root = sources(
+        { 'src/a.ts': `${NEXT}declare const maybe: () => R | undefined\nmaybe() ?? save()\n` },
+        { sozai: 'next' },
+      )
+      const line = NEXT.split('\n').length + 1
+      expect(checkFiles(root, ['src/a.ts'])).toEqual([
+        { file: 'src/a.ts', line, rule: RULE, message: message('maybe()') },
+        { file: 'src/a.ts', line, rule: RULE, message: message('save()') },
+      ])
+    })
+
+    test('accepts a value that is still held', () => {
+      expectAccepted([
+        'let kept: R | undefined; kept = save(); void (kept = save())',
+        'let wait: Promise<R> | undefined; await (wait = saveAsync()); wait ??= saveAsync()',
+        'const all = [held]; all[0]!.catch(() => {})',
+        'const box = { p: held as Promise<R> | undefined }; box.p?.catch(() => {})',
+        'await held.catch(() => {})',
+        'on(() => held.catch(() => {}))',
+        'on(() => (kept = save()))',
+      ])
+    })
+
+    test('accepts what cannot fail', () => {
+      expectAccepted([
+        'function one<T extends ErrorResult<never>>(a: () => T) { a() }',
+        'function two<T extends Result<number, never>>(a: () => T) { a() }',
+        'type Loop = OKResult<Loop>; const loop = null as unknown as () => Loop; loop()',
+      ])
+    })
+  })
+
+  describe('callbacks', () => {
+    test('finds every callback whose result is lost', () => {
+      const statements = [
+        'on(maybe ?? save)',
+        'on(maybe || save)',
+        'on(save ?? noop)',
+        'onMaybe(maybeSave)',
+        'function pass<T extends () => R>(cb: T) { on(cb) }',
+        'options({ onDone() { return save() } })',
+        'options({ onDone })',
+        'options({ onDone: () => save() })',
+        'handlers({ any() { return save() } })',
+        'handlers({ save })',
+        'const typed: () => void = () => saveAsync()',
+        'either(save)',
+        'new Promise<void>(() => save())',
+      ]
+      const start = `${NEXT}declare const maybe: (() => void) | undefined
+declare const maybeSave: (() => R) | undefined
+declare const noop: () => void
+declare function onMaybe(cb?: () => void): void
+declare const onDone: () => R
+declare function options(options?: { onDone?: () => void }): void
+declare function handlers(handlers: Record<string, () => void>): void
+declare function either(cb: (() => void) | (() => Promise<void>)): void
+`
+      expect(linesOf(start, statements)).toEqual(statements)
+    })
+
+    test('accepts a callback whose result is used or whose caller returns it', () => {
+      expectAccepted([
+        'declare function same<T extends () => void>(cb: T): T',
+        'const one = same(save); const two = same(() => save())',
+        'declare function unknown(cb: () => unknown): void; unknown(save)',
+        'declare function either(cb: (() => void) | (() => R)): void; either(save)',
+        'saveAsync().then((result) => result).then(on as () => void)',
+      ])
+    })
+  })
+
+  describe('which classes count', () => {
+    const named = `export declare class ErrorResult<E> { error: E }
+export declare class AsyncResult<V> { value: V }
+export declare function save(): ErrorResult<string>
+export declare function later(): AsyncResult<string>
+`
+
+    test('ignores a class with the same name elsewhere', () => {
+      const root = sources(
+        {
+          'node_modules/other/package.json': '{"name":"other","types":"index.d.ts"}',
+          'node_modules/other/index.d.ts': named,
+          'src/a.ts': `import { later, save } from 'other'
+import type { Result } from '@sozai/result'
+export type Used = Result<number, string>
+save()
+later()
+`,
+        },
+        { sozai: 'next' },
+      )
+      compiles(root)
+      expect(checkFiles(root, ['src/a.ts'])).toEqual([])
+    })
+
+    test('sees a linked package', () => {
+      const linked = temporaryFolder()
+      const source = project({}, { sozai: 'next' })
+      symlinkSync(join(source, 'node_modules/@sozai/result'), join(linked, 'result'), 'dir')
+      const root = sources({
+        'src/a.ts':
+          "import type { Result } from '@sozai/result'\ndeclare function save(): Result<1, 2>\nsave()\n",
+      })
+      mkdirSync(join(root, 'node_modules/@sozai'), { recursive: true })
+      symlinkSync(join(linked, 'result'), join(root, 'node_modules/@sozai/result'), 'dir')
+      compiles(root)
+      expect(checkFiles(root, ['src/a.ts'])).toEqual([
+        { file: 'src/a.ts', line: 3, rule: RULE, message: message('save()') },
+      ])
+    })
+
+    test('sees a declaration file that is itself a link', () => {
+      const source = project({}, { sozai: 'next' })
+      const root = sources({
+        'src/a.ts':
+          "import type { Result } from './linked.js'\ndeclare function save(): Result<1, 2>\nsave()\n",
+      })
+      symlinkSync(
+        join(source, 'node_modules/@sozai/result/index.d.ts'),
+        join(root, 'src/linked.d.ts'),
+      )
+      compiles(root)
+      expect(checkFiles(root, ['src/a.ts'])).toEqual([
+        { file: 'src/a.ts', line: 3, rule: RULE, message: message('save()') },
+      ])
+    })
+
+    test('sees results that come through the types of another package', () => {
+      const source = project({}, { sozai: 'next' })
+      const root = sources({
+        'node_modules/store/package.json': '{"name":"store","types":"index.d.ts"}',
+        'node_modules/store/index.d.ts':
+          "import type { Result } from '@sozai/result'\nexport declare function save(): Result<number, 'busy'>\n",
+        'src/a.ts': "import { save } from 'store'\nsave()\n",
+      })
+      mkdirSync(join(root, 'node_modules/store/node_modules/@sozai'), { recursive: true })
+      symlinkSync(
+        join(source, 'node_modules/@sozai/result'),
+        join(root, 'node_modules/store/node_modules/@sozai/result'),
+        'dir',
+      )
+      compiles(root)
+      expect(checkFiles(root, ['src/a.ts'])).toEqual([
+        { file: 'src/a.ts', line: 2, rule: RULE, message: message('save()') },
+      ])
+    })
+
+    test('sees the class in the source of the package itself', () => {
+      const root = sources({
+        'package.json': '{"name":"@sozai/result","type":"module"}',
+        'src/a.ts': 'export class ErrorResult<E> { constructor(readonly error: E) {} }\n',
+        'src/b.ts': "import { ErrorResult } from './a.js'\nnew ErrorResult('lost')\n",
+      })
+      expect(checkFiles(root, ['src/a.ts', 'src/b.ts'])).toEqual([
+        { file: 'src/b.ts', line: 2, rule: RULE, message: message("new ErrorResult('lost')") },
+      ])
+    })
+
+    test('still counts a class that the project extends with a declaration', () => {
+      expectReported([
+        "save(); declare module '@sozai/result' { interface ErrorResult<E> { extra: E } }",
+      ])
+    })
+  })
+
+  describe('findings', () => {
+    test('puts the message on one line with the right line number', () => {
+      const text = [
+        "const label = 'é 👩‍🚀 漢字'",
+        "/* 🎉 */ await saveAsync().finally(() => 'é🎉é')",
+        'on(() => {',
+        '  return save()',
+        '})',
+        "saveAsync().catch((error) => log('🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉', error))",
+      ]
+      const start = NEXT.trimEnd().split('\n')
+      const root = sources(
+        {
+          'src/a.ts': `${[...start, 'declare function log(...values: Array<unknown>): void', ...text].join('\r\n')}\r\n`,
+        },
+        { sozai: 'next' },
+      )
+      const line = start.length + 2
+      expect(checkFiles(root, ['src/a.ts'])).toEqual([
+        {
+          file: 'src/a.ts',
+          line: line + 1,
+          rule: RULE,
+          message: message("await saveAsync().finally(() => 'é🎉é')"),
+        },
+        {
+          file: 'src/a.ts',
+          line: line + 2,
+          rule: RULE,
+          message: message('() => { return save() }'),
+        },
+        {
+          file: 'src/a.ts',
+          line: line + 5,
+          rule: RULE,
+          message: message(`saveAsync().catch((error) => log('${'🎉'.repeat(26)}`),
+        },
+      ])
+    })
+
+    test('names files from the real root', () => {
+      const real = sources({ 'src/a.ts': `${NEXT}save()\n` }, { sozai: 'next' })
+      const root = join(temporaryFolder(), 'link')
+      symlinkSync(real, root, 'dir')
+      expect(checkFiles(root, ['src/a.ts']).map(({ file }) => file)).toEqual(['src/a.ts'])
+    })
+
+    test('reports a file in two projects once', () => {
+      const root = sources(
+        { 'other.json': tsconfig(), 'src/a.ts': `${NEXT}save(); save()\n` },
+        { sozai: 'next' },
+      )
+      const files = [join(root, 'src/a.ts')]
+      const projects = new Map([
+        [join(root, 'tsconfig.json'), files],
+        [join(root, 'other.json'), files],
+      ])
+      const finding = {
+        file: 'src/a.ts',
+        line: NEXT.split('\n').length,
+        rule: RULE,
+        message: message('save()'),
+      }
+      expect(check(root, projects)).toEqual([finding, finding])
+    })
+  })
+
+  describe('never skips silently', () => {
+    test.each([
+      ['with', NEXT],
+      ['without', 'export {}\n'],
+    ])('fails when the project does not have the file, %s results', (_, text) => {
+      const root = sources({ 'src/a.ts': text, 'b.ts': 'export {}\n' }, { sozai: 'next' })
+      const config = join(root, 'tsconfig.json')
+      const file = join(root, 'b.ts')
+      const createSnapshot = vi.spyOn(api, 'createSnapshot')
+      expect(() => check(root, new Map([[config, [file]]]))).toThrow(
+        `${config} does not contain ${file}, include it there`,
+      )
+      expect(createSnapshot.mock.results.map(({ value }) => value.isDisposed())).toEqual([true])
+      createSnapshot.mockRestore()
+    })
+
+    test('leaves a broken import to the type check', () => {
+      const root = sources(
+        { 'src/a.ts': `import { gone } from './gone.js'\n${NEXT}gone()\non(gone)\nsave()\n` },
+        { sozai: 'next' },
+      )
+      expect(checkFiles(root, ['src/a.ts'])).toEqual([
+        {
+          file: 'src/a.ts',
+          line: NEXT.split('\n').length + 3,
+          rule: RULE,
+          message: message('save()'),
+        },
+      ])
+    })
+
+    test('fails on a missing config', () => {
+      const root = sources({ 'src/a.ts': NEXT }, { sozai: 'next' })
+      const config = join(root, 'missing.json')
+      expect(() => check(root, new Map([[config, []]]))).toThrow(
+        `Could not open the project ${config}, check that the file exists`,
+      )
+    })
+
+    test('disposes of every snapshot', () => {
+      const root = sources({ 'src/a.ts': `${NEXT}save()\n` }, { sozai: 'next' })
+      const createSnapshot = vi.spyOn(api, 'createSnapshot')
+      check(root, new Map([[join(root, 'tsconfig.json'), [join(root, 'src/a.ts')]]]))
+      expect(createSnapshot.mock.results.map(({ value }) => value.isDisposed())).toEqual([true])
+      createSnapshot.mockRestore()
+    })
+  })
+})
