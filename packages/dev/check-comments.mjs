@@ -2,26 +2,16 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { extname, isAbsolute, join, matchesGlob, relative, resolve } from 'node:path'
-import {
-  createScanner,
-  isJsxExpression,
-  SyntaxKind as K,
-  LanguageVariant,
-  ScriptTarget,
-} from 'typescript/ast'
-import { API } from 'typescript/sync'
+import { ScriptTarget } from 'typescript/ast'
+
+import { closeCompiler, compiler, parseJS, scanJS } from './code/js-comments.mjs'
 
 const JS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
 const OTHER = new Set(['.rs', '.swift', '.kt', '.kts', '.java', '.css'])
-const api = new API()
 const JS_ALLOW =
-  /biome-ignore(?:-all|-start|-end)?\b|@ts-(?:expect-error|ignore|nocheck|check)\b|^\/\/\/\s*<(?:reference|amd-module)\b|[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@jsx(?:ImportSource|Runtime|Frag)?\b|(?:istanbul|c8|v8)\s+ignore\b|@?vite-ignore\b|webpack[A-Z]\w*\s*:|eslint-disable[\w-]*|prettier-ignore\b|^\/\*\s*(?:GraphQL|graphql|gql|sql|SQL|html|css)\s*\*\/$|@(?:vitest|jest)-environment\b|@(?:license|preserve)\b|^\/\*!/
+  /biome-ignore(?:-all|-start|-end)?\b|@ts-(?:expect-error|ignore|nocheck|check)\b|^\/\/\/\s*<(?:reference|amd-module)\b|[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@jsx(?:ImportSource|Runtime|Frag)?\b|(?:istanbul|c8|v8)\s+ignore\b|@?vite-ignore\b|webpack[A-Z]\w*\s*:|(?:es|ox)lint-disable[\w-]*|^\/\/ kigu-allow ignored-result: \S|prettier-ignore\b|^\/\*\s*(?:GraphQL|graphql|gql|sql|SQL|html|css)\s*\*\/$|@(?:vitest|jest)-environment\b|@(?:license|preserve)\b|^\/\*!/
 const RUST_DOC_ALLOW =
   /```|(?:^|\n)[\t ]*(?:\/\/[!/]|\*)?[\t ]*#[\t ]+(?:Safety|Panics|Errors)[\t ]*(?:#+[\t ]*)?(?:\*\/)?\r?$/m
-
-function parseJS(path, text) {
-  return api.createSourceFile(resolve(path), text).sourceFile
-}
 
 function countParseErrors(path, text) {
   const emittablePath = path.replace(/\.d(?:\.[^./]+)?(\.[cm]?ts)$/, '$1')
@@ -30,60 +20,7 @@ function countParseErrors(path, text) {
     compilerOptions: { target: ScriptTarget.ESNext },
     reportDiagnostics: true,
   }
-  return api.transpileModule(text, options).diagnostics?.length ?? 0
-}
-
-function scanJS(path, text) {
-  const source = parseJS(path, text)
-  const specials = new Map()
-  const containers = []
-  function visit(node) {
-    if (
-      [
-        K.RegularExpressionLiteral,
-        K.TemplateMiddle,
-        K.TemplateTail,
-        K.JsxText,
-        K.JsxTextAllWhiteSpaces,
-      ].includes(node.kind)
-    ) {
-      specials.set(
-        node.kind === K.JsxText || node.kind === K.JsxTextAllWhiteSpaces
-          ? node.pos
-          : node.getStart(source),
-        node,
-      )
-    }
-    if (isJsxExpression(node) && !node.expression)
-      containers.push({ start: node.getStart(source), end: node.end })
-    for (const child of node.getChildren(source)) visit(child)
-  }
-  visit(source)
-  const scanner = createScanner(
-    false,
-    /\.[jt]sx$/.test(path) ? LanguageVariant.JSX : LanguageVariant.Standard,
-    text,
-  )
-  const comments = []
-  while (scanner.getTokenEnd() < text.length) {
-    const before = scanner.getTokenEnd()
-    const special = specials.get(before)
-    if (special?.kind === K.JsxText || special?.kind === K.JsxTextAllWhiteSpaces) {
-      scanner.resetTokenState(special.end)
-      continue
-    }
-    let token = scanner.scan()
-    const start = scanner.getTokenStart()
-    const node = specials.get(start)
-    if (node?.kind === K.RegularExpressionLiteral) token = scanner.reScanSlashToken()
-    if (node?.kind === K.TemplateMiddle || node?.kind === K.TemplateTail)
-      token = scanner.reScanTemplateToken(false)
-    if (token === K.SingleLineCommentTrivia || token === K.MultiLineCommentTrivia) {
-      comments.push({ start, end: scanner.getTokenEnd() })
-    }
-    if (scanner.getTokenEnd() <= before) throw new Error(`${path}: scanner made no progress`)
-  }
-  return { comments, containers }
+  return compiler().transpileModule(text, options).diagnostics?.length ?? 0
 }
 
 function scanOther(extension, text) {
@@ -506,5 +443,5 @@ try {
   console.error(error.message)
   process.exitCode = 1
 } finally {
-  api.close()
+  closeCompiler()
 }

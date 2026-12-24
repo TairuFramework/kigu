@@ -525,3 +525,29 @@ test('stripped JS and TS parse with no increase in diagnostics', () => {
   }
   expect(readFileSync(join(root, 'c.js'), 'utf8')).toBe('const r = /[/*]/;\n')
 })
+
+test('kigu-check-comments accepts both forms', () => {
+  const root = repo({
+    'a.ts': [
+      '// kigu-allow ignored-result: fired on purpose',
+      '// oxlint-disable-next-line typescript/no-floating-promises -- fired on purpose',
+      'load()',
+      '',
+    ].join('\n'),
+  })
+  expect(counts(root).total).toEqual({ comments: 0, lines: 0, files: 0 })
+})
+
+test('kigu-check-comments counts other kigu-allow comments', () => {
+  const root = repo({
+    'a.ts': [
+      '// kigu-allow ignored-result:',
+      '// kigu-allow ignored-result why',
+      '/* kigu-allow ignored-result: why */',
+      '// see kigu-allow ignored-result: why',
+      'load()',
+      '',
+    ].join('\n'),
+  })
+  expect(counts(root).total.comments).toBe(4)
+})
