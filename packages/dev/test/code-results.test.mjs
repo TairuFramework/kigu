@@ -537,6 +537,79 @@ declare function list(options: Array<{ go: () => void }>): void
     })
   })
 
+  describe('as const satisfies', () => {
+    test('takes the expected type from outside the const assertion', () => {
+      const start = `${NEXT}type Handlers = Record<string, () => void>
+declare function handlers(handlers: Handlers): void
+declare function list(list: ReadonlyArray<{ go: () => void }>): void
+`
+      const reported = [
+        'handlers({ go: save } as const satisfies Handlers)',
+        'handlers({ go() { return save() } } as const satisfies Handlers)',
+        'handlers(<const>{ go: save } satisfies { go: () => R })',
+        'handlers({ go: save } as const)',
+        'list([{ go: save }] as const satisfies ReadonlyArray<{ go: () => R }>)',
+      ]
+      const accepted = [
+        'const a = { go: save } as const satisfies Handlers; const ra = a.go()',
+        'const b = { go() { return save() } } as const satisfies Handlers; const rb = b.go()',
+        'const c = { go: () => save() } as const satisfies Handlers; const rc = c.go()',
+        'const d = <const>{ go: save } satisfies Handlers; const rd = d.go()',
+        'const e = ({ go: save } as const) satisfies Handlers; const re = e.go()',
+        'const f = [{ go: save }] as const satisfies ReadonlyArray<{ go: () => void }>',
+        'const g = { in: { go: save } as const } satisfies { in: Handlers }',
+      ]
+      expect(linesOf(start, [...reported, ...accepted])).toEqual(reported)
+    })
+  })
+
+  describe('recursive types', () => {
+    test('stops at types that repeat or grow', () => {
+      const start = `${NEXT}type Json = string | number | Array<Json>
+type Rec<T> = T | Array<Rec<T>>
+type Grow<T> = T | Array<Grow<Array<T>>>
+type Nest = Array<Nest>
+type List = boolean | Array<List>
+declare function deep<T extends boolean>(value: Rec<T>): R
+declare function deep(value: Json): void
+declare function repeats<T extends boolean>(value: Rec<T>): R
+declare function repeats(value: List): void
+declare function repeatsLoses<T extends boolean>(value: Rec<T>): R
+declare function repeatsLoses(value: List): R
+declare function grows<T extends boolean>(value: Grow<T>): R
+declare function grows(value: List): void
+declare function growsLoses<T extends boolean>(value: Grow<T>): R
+declare function growsLoses(value: List): R
+declare function onJson(cb: (value: Json) => void): void
+declare function onNest(cb: (value: Nest) => void): void
+declare function onList(cb: (value: List) => void): void
+declare const nest: Nest
+declare class GrowingValue<T> extends OKResult<GrowingValue<Array<T>>> { item: T }
+interface GrowingPair<T> extends OKResult<GrowingPair<Array<T>> | GrowingPair<Set<T>>> { item: T }
+interface Loop extends OKResult<Loop> {}
+declare function make<T>(): T
+declare function pass<T extends Array<T>>(cb: () => T): void
+`
+      const reported = [
+        'onList(repeatsLoses)',
+        'onList(growsLoses)',
+        'onNest(repeats)',
+        'const proof: R = repeats(nest); onNest(repeats)',
+        'make<OKResult<OKResult<R>>>()',
+      ]
+      const accepted = [
+        'onJson(deep)',
+        'onList(repeats)',
+        'onList(grows)',
+        'make<GrowingValue<1>>()',
+        'make<GrowingPair<1>>()',
+        'make<Loop>()',
+        'pass(() => make<Nest>())',
+      ]
+      expect(linesOf(start, [...reported, ...accepted])).toEqual(reported)
+    })
+  })
+
   describe('callbacks with a name', () => {
     const react = (name) => ({
       [`node_modules/${name}/package.json`]: `{"name":"${name}","version":"1.0.0","types":"index.d.ts"}`,
@@ -577,6 +650,38 @@ declare function options(options: { keep?: () => void; lose?: () => void }): voi
         'options({ keep: keep })',
       ]
       expect(linesOf(start, [...reported, ...accepted])).toEqual(reported)
+    })
+
+    test('keeps the finding when the body returns any', () => {
+      const start = `${NEXT}declare const ipc: { invoke(name: string): Promise<any>; get(): any }
+let last: R | undefined
+const keep = () => (last = save())
+const invoke: () => Promise<R> = () => ipc.invoke('save')
+const invokeLater: () => Promise<R> = async () => { return ipc.invoke('save') }
+const got: () => R = ipc.get()
+const mixed: () => R = ok ? keep : () => ipc.get()
+const anyAlias: () => any = () => ipc.get()
+const alias: () => R = anyAlias
+const keepAny: () => R = () => (last = ipc.get())
+const fails: () => R = () => { throw new Error('no') }
+const inferred = ok ? keep : (name?: string) => ipc.get()
+`
+      const reported = ['on(invoke)', 'on(invokeLater)', 'on(got)', 'on(mixed)', 'on(alias)']
+      const accepted = ['on(keepAny)', 'on(fails)', 'on(inferred)']
+      expect(linesOf(start, [...reported, ...accepted])).toEqual(reported)
+    })
+
+    test('judges a name that is used twice', () => {
+      const start = `${NEXT}let last: R | undefined
+const keep = () => (last = save())
+const twice = ok ? keep : keep
+const twiceAgain = ok ? twice : ok ? keep : twice
+const lose = () => save()
+const loseTwice = ok ? lose : lose
+`
+      expect(linesOf(start, ['on(twice)', 'on(twiceAgain)', 'on(loseTwice)'])).toEqual([
+        'on(loseTwice)',
+      ])
     })
 
     test.each([

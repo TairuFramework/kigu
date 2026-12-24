@@ -1,8 +1,7 @@
+import { CALL, DEEPEST_TYPE, REFERENCE } from './constants.mjs'
 import { createOverloadRules } from './overloads.mjs'
 
-const CALL = 0
 const CLASS_OR_INTERFACE = 3
-const REFERENCE = 4
 const UNIQUE_SYMBOL = '__@'
 export const RESULT_CLASSES = new Map([
   ['@sozai/result', ['OKResult', 'ErrorResult', 'AsyncResult']],
@@ -15,12 +14,14 @@ export function createTypeRules({ checker, packageName, ts, TypeFlags }) {
   const classBySymbol = new Map()
   const calledSignatures = createOverloadRules({ checker, TypeFlags, ts })
 
-  function split(type, flags) {
-    if (type.flags & flags) return type.getTypes().flatMap((part) => split(part, flags))
+  function split(type, flags, visited = new Set()) {
+    if (visited.has(type.id)) return []
+    visited.add(type.id)
+    if (type.flags & flags) return type.getTypes().flatMap((part) => split(part, flags, visited))
     if (!(type.flags & TypeFlags.Instantiable)) return [type]
 
     const constraint = checker.getBaseConstraintOfType(type)
-    return constraint == null || constraint.id === type.id ? [] : split(constraint, flags)
+    return constraint == null ? [] : split(constraint, flags, visited)
   }
 
   const alternatives = (type) => split(type, TypeFlags.Union)
@@ -60,7 +61,7 @@ export function createTypeRules({ checker, packageName, ts, TypeFlags }) {
       : checker.getTypeOfPropertyOfType(type, property)
   }
 
-  function partLosesResult(type, visited) {
+  function partLosesResult(type, walk) {
     switch (resultClass(type)) {
       case 'AsyncResult':
       case 'Execution':
@@ -71,26 +72,27 @@ export function createTypeRules({ checker, packageName, ts, TypeFlags }) {
       }
       case 'OKResult': {
         const value = carriedType(type, { property: 'value', position: 0 })
-        return value != null && findLoss(value, visited)
+        return value != null && findLoss(value, walk)
       }
     }
     if (!(type.flags & TypeFlags.Object)) return false
     const awaited = checker.getAwaitedType(type)
-    return awaited != null && findLoss(awaited, visited)
+    return awaited != null && findLoss(awaited, walk)
   }
 
-  function findLoss(type, visited) {
-    if (visited.has(type.id)) return false
+  function findLoss(type, { visited, depth }) {
+    if (visited.has(type.id) || depth > DEEPEST_TYPE) return false
     visited.add(type.id)
     return parts(type).some((part) => {
       if (part.id !== type.id && visited.has(part.id)) return false
       visited.add(part.id)
-      return partLosesResult(part, visited)
+      return partLosesResult(part, { visited, depth: depth + 1 })
     })
   }
 
   function losesResult(type) {
-    if (!lossByType.has(type.id)) lossByType.set(type.id, findLoss(type, new Set()))
+    if (!lossByType.has(type.id))
+      lossByType.set(type.id, findLoss(type, { visited: new Set(), depth: 0 }))
     return lossByType.get(type.id)
   }
 
@@ -102,6 +104,20 @@ export function createTypeRules({ checker, packageName, ts, TypeFlags }) {
   function losesWhenCalled(signatures, expected) {
     const called = calledSignatures(signatures, expected)
     return called.length > 0 && called.every(returnLosesResult)
+  }
+
+  const isUnknown = (type) => (type.flags & (TypeFlags.Any | TypeFlags.Unknown)) !== 0
+
+  function returnsUnknown(type) {
+    if (isUnknown(type)) return true
+    return signaturesOf(type)
+      .flat()
+      .some((signature) => {
+        const returned = checker.getReturnTypeOfSignature(signature)
+        const value =
+          returned.flags & TypeFlags.Object ? checker.getAwaitedType(returned) : returned
+        return value != null && isUnknown(value)
+      })
   }
 
   const isCallable = (type) => signaturesOf(type).flat().length > 0
@@ -184,5 +200,6 @@ export function createTypeRules({ checker, packageName, ts, TypeFlags }) {
     losesResult,
     memberTypes,
     returnsResult,
+    returnsUnknown,
   }
 }

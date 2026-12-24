@@ -4,6 +4,7 @@ const REACT = ['react', '@types/react']
 
 export function findIgnored({ checker, isLibrary, packageName, source, syntax, ts, types }) {
   const { dropped, callbacks } = collectCandidates({ source, syntax, ts })
+  const heldByNode = new Map()
   const typesOf = (nodes) => (nodes.length === 0 ? [] : checker.getTypeAtLocation(nodes))
 
   function rejectionCall(node) {
@@ -122,33 +123,43 @@ export function findIgnored({ checker, isLibrary, packageName, source, syntax, t
     if (symbol?.declarations.length !== 1) return
     const declaration = symbol.declarations[0].resolve()
     if (declaration == null) return
-    if (ts.isFunctionDeclaration(declaration)) return declaration
-    if (!ts.isVariableDeclaration(declaration)) return
-    if (declaration.parent.flags & ts.NodeFlags.Const) return declaration.initializer
+    if (ts.isFunctionDeclaration(declaration)) return { value: declaration }
+    if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) return
+    if (!(declaration.parent.flags & ts.NodeFlags.Const)) return
+    return { value: declaration.initializer, hasType: declaration.type !== undefined }
   }
 
   function definitionOf(node) {
     if (ts.isIdentifier(node)) return constantValue(node)
-    if (ts.isCallExpression(node) && isReactCallback(node)) return node.arguments[0]
+    if (ts.isCallExpression(node) && isReactCallback(node)) return { value: node.arguments[0] }
   }
 
-  function returnsOnlyHeld(expression, visited = new Set()) {
-    const node = syntax.unwrapCast(expression)
-    if (visited.has(node)) return false
-    visited.add(node)
+  function possibleSources({ value, hasType }) {
+    const nodes = syntax.outcomes(value)
+    const nodeTypes = typesOf(nodes)
+    const losing = nodes.filter((_, index) => types.returnsResult(nodeTypes[index]))
+    if (losing.length > 0 && !hasType) return losing
+    return nodes.filter(
+      (node, index) => losing.includes(node) || types.returnsUnknown(nodeTypes[index]),
+    )
+  }
+
+  function holdsEveryResult(node) {
     if (node.body) {
       const returned = syntax.returned(node)
       return returned.some(staysHeld) && lost(returned).length === 0
     }
     const definition = definitionOf(node)
-    if (definition === undefined) return false
-    return syntax
-      .outcomes(definition)
-      .every(
-        (outcome) =>
-          !types.returnsResult(checker.getTypeAtLocation(outcome)) ||
-          returnsOnlyHeld(outcome, visited),
-      )
+    return definition !== undefined && possibleSources(definition).every(returnsOnlyHeld)
+  }
+
+  function returnsOnlyHeld(expression) {
+    const node = syntax.unwrapCast(expression)
+    if (!heldByNode.has(node)) {
+      heldByNode.set(node, false)
+      heldByNode.set(node, holdsEveryResult(node))
+    }
+    return heldByNode.get(node)
   }
 
   function valueTypes(node, type) {

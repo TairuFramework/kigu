@@ -15,7 +15,11 @@ export function createSyntaxRules(ts) {
     ThisKeyword,
   } = ts.SyntaxKind
 
+  const isConstAssertion = (node) =>
+    (ts.isAsExpression(node) || ts.isTypeAssertion(node)) && ts.isConstTypeReference(node.type)
+
   const isWrapper = (node) =>
+    isConstAssertion(node) ||
     ts.isParenthesizedExpression(node) ||
     ts.isNonNullExpression(node) ||
     ts.isSatisfiesExpression(node)

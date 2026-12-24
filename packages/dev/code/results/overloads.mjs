@@ -1,7 +1,8 @@
+import { CALL, DEEPEST_TYPE, REFERENCE } from './constants.mjs'
+
 const NO = 0
 const MAYBE = 1
 const YES = 2
-const REFERENCE = 4
 const OPTIONAL = 1 << 24
 const ROUNDS = [
   { exact: true, strict: true },
@@ -32,7 +33,7 @@ export function createOverloadRules({ checker, TypeFlags, ts }) {
       !name.startsWith('__@') &&
       checker.getPropertyOfType(apparent, name) == null
     if (checker.getPropertiesOfType(wanted).some(isMissing)) return true
-    const isCallable = (type) => checker.getSignaturesOfType(type, 0).length > 0
+    const isCallable = (type) => checker.getSignaturesOfType(type, CALL).length > 0
     return isCallable(wanted) && !isCallable(apparent)
   }
 
@@ -42,7 +43,11 @@ export function createOverloadRules({ checker, TypeFlags, ts }) {
     const [from, to] = [argumentsOf(given), argumentsOf(wanted)]
     const isSame = given.getSymbol()?.id === wanted.getSymbol()?.id
     if (!isSame || from.length === 0 || from.length !== to.length) return MAYBE
-    return Math.min(...from.map((type, index) => fits({ given: type, wanted: to[index], round })))
+    if (round.depth === DEEPEST_TYPE) return MAYBE
+    const deeper = { ...round, depth: round.depth + 1 }
+    return Math.min(
+      ...from.map((type, index) => fits({ given: type, wanted: to[index], round: deeper })),
+    )
   }
 
   function fitsParameter({ given, wanted, round }) {
@@ -54,6 +59,15 @@ export function createOverloadRules({ checker, TypeFlags, ts }) {
   }
 
   function fits({ given, wanted, round }) {
+    const pair = `${given.id}:${wanted.id}`
+    if (!round.answers.has(pair)) {
+      round.answers.set(pair, MAYBE)
+      round.answers.set(pair, compare({ given, wanted, round }))
+    }
+    return round.answers.get(pair)
+  }
+
+  function compare({ given, wanted, round }) {
     if (wanted.flags & (TypeFlags.Any | TypeFlags.Unknown)) return YES
     if (given.flags & TypeFlags.Any) return round.strict ? NO : YES
     if (checker.isTypeAssignableTo(given, wanted)) return YES
@@ -80,7 +94,13 @@ export function createOverloadRules({ checker, TypeFlags, ts }) {
 
     const longest = Math.max(expected.parameters.length, signature.parameters.length)
     const length = Math.min(passed, taken, longest)
-    const round = { strict, bound: new Map(), generic: signature.getTypeParameters().length > 0 }
+    const round = {
+      strict,
+      answers: new Map(),
+      bound: new Map(),
+      depth: 0,
+      generic: signature.getTypeParameters().length > 0,
+    }
     const each = Array.from({ length }, (_, index) =>
       fits({
         given: checker.getParameterType(expected, index),
