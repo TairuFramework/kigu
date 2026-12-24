@@ -1,0 +1,352 @@
+import { symlinkSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+
+import { groupByProject } from '../code/projects.mjs'
+import { selectFiles } from '../code/select.mjs'
+import { loadCompiler } from '../toolchain.mjs'
+import { project, temporaryFolder } from './project.mjs'
+
+const SOURCE = 'export const value = 1\n'
+const MISSING = 'not part of a TypeScript project, add it to a tsconfig.json'
+const BASE_URL = "Option 'baseUrl' has been removed. Please remove it from your configuration."
+
+let api
+
+beforeAll(async () => {
+  const compiler = await loadCompiler()
+  api = new compiler.API()
+})
+
+afterAll(() => api.close())
+
+const json = (value) => JSON.stringify(value)
+const include = (...paths) => json({ include: paths })
+const solution = (...paths) => json({ files: [], references: paths.map((path) => ({ path })) })
+const sources = (...paths) => Object.fromEntries(paths.map((path) => [path, SOURCE]))
+const local = (root, files) => files.map((file) => relative(root, file))
+const finding = (file, message) => ({ file, line: 1, rule: 'no-project', message })
+
+function link(target, path) {
+  symlinkSync(target, path, 'dir')
+  return path
+}
+
+function group(root, files = selectFiles({ root })) {
+  const { projects, findings } = groupByProject({ api, root, files })
+  const grouped = Object.fromEntries(
+    [...projects].map(([config, list]) => [relative(root, config), local(root, list)]),
+  )
+  return { projects: grouped, findings }
+}
+
+describe('selectFiles', () => {
+  test('selects source files of packages and apps', () => {
+    const root = project(
+      sources(
+        'packages/b/src/z.cts',
+        'packages/a/src/index.ts',
+        'packages/a/src/deep/view.tsx',
+        'packages/a/src/.hidden/x.ts',
+        'apps/web/src/main.mts',
+        'packages/a/src/plain.js',
+        'packages/a/src/data.json',
+        'packages/a/scripts/build.ts',
+        'other/src/x.ts',
+        'src/x.ts',
+      ),
+    )
+    const files = selectFiles({ root })
+    expect(files).toEqual(
+      [
+        'apps/web/src/main.mts',
+        'packages/a/src/.hidden/x.ts',
+        'packages/a/src/deep/view.tsx',
+        'packages/a/src/index.ts',
+        'packages/b/src/z.cts',
+      ].map((path) => join(root, path)),
+    )
+  })
+
+  test('leaves out tests, stories, generated files and declarations', () => {
+    const root = project(
+      sources(
+        'packages/a/src/kept.ts',
+        'packages/a/src/testing.ts',
+        'packages/a/src/gen.ts',
+        'packages/a/src/a.test.ts',
+        'packages/a/src/a.test.utils.tsx',
+        'packages/a/src/a.stories.tsx',
+        'packages/a/src/a.gen.ts',
+        'packages/a/src/a.gen.tsx',
+        'packages/a/src/a.d.ts',
+        'packages/a/src/a.d.mts',
+        'packages/a/src/a.d.cts',
+        'packages/a/src/a.d.css.ts',
+        'packages/a/src/__generated__/a.ts',
+        'packages/a/src/node_modules/b/a.ts',
+      ),
+    )
+    expect(local(root, selectFiles({ root }))).toEqual([
+      'packages/a/src/gen.ts',
+      'packages/a/src/kept.ts',
+      'packages/a/src/testing.ts',
+    ])
+  })
+
+  test('--also adds, paths replace', () => {
+    const root = project(
+      sources(
+        'packages/a/src/index.ts',
+        'studio/src/app.tsx',
+        'mcp-servers/one/src/a.ts',
+        'mcp-servers/two/src/b.ts',
+        'scripts/run.ts',
+        'routes/(tabs)/[id].tsx',
+      ),
+    )
+    const also = ['studio/src', 'mcp-servers/*/src', 'scripts/run.ts', 'packages/a/src']
+    expect(local(root, selectFiles({ root, also }))).toEqual([
+      'mcp-servers/one/src/a.ts',
+      'mcp-servers/two/src/b.ts',
+      'packages/a/src/index.ts',
+      'scripts/run.ts',
+      'studio/src/app.tsx',
+    ])
+    const paths = ['studio', 'mcp-servers/**/*.ts', 'routes/(tabs)/[id].tsx']
+    expect(local(root, selectFiles({ root, paths }))).toEqual([
+      'mcp-servers/one/src/a.ts',
+      'mcp-servers/two/src/b.ts',
+      'routes/(tabs)/[id].tsx',
+      'studio/src/app.tsx',
+    ])
+    expect(local(root, selectFiles({ root, paths: [join(root, 'scripts')], also }))).toEqual([
+      'mcp-servers/one/src/a.ts',
+      'mcp-servers/two/src/b.ts',
+      'packages/a/src/index.ts',
+      'scripts/run.ts',
+      'studio/src/app.tsx',
+    ])
+  })
+
+  test.each([
+    ['paths', 'missing'],
+    ['paths', 'docs'],
+    ['paths', 'packages/a/src/a.test.ts'],
+    ['paths', 'packages/*/lib'],
+    ['also', 'studo/src'],
+  ])('a %s entry without files throws: %s', (option, path) => {
+    const root = project({
+      ...sources('packages/a/src/index.ts', 'packages/a/src/a.test.ts'),
+      'docs/readme.md': '',
+    })
+    const entries = option === 'paths' ? ['packages/a/src', path] : [path]
+    expect(() => selectFiles({ root, [option]: entries })).toThrow(`No source files in "${path}"`)
+  })
+
+  test('works without an apps folder', () => {
+    const root = project(sources('packages/a/src/index.ts'))
+    expect(local(root, selectFiles({ root }))).toEqual(['packages/a/src/index.ts'])
+    expect(selectFiles({ root: project({}) })).toEqual([])
+  })
+
+  test('follows linked folders without looping', () => {
+    const root = project(sources('packages/a/src/index.ts', 'shared/x.ts', 'outer/src/y.ts'))
+    link(join(root, 'shared'), join(root, 'packages/a/src/shared'))
+    link(join(root, 'packages/a/src'), join(root, 'shared/back'))
+    link(join(root, 'outer'), join(root, 'packages/linked'))
+    const all = [
+      'packages/a/src/index.ts',
+      'packages/a/src/shared/x.ts',
+      'packages/linked/src/y.ts',
+    ]
+    expect(local(root, selectFiles({ root }))).toEqual(all)
+    expect(local(root, selectFiles({ root, paths: ['packages/**/*.ts'] }))).toEqual(all)
+    expect(local(root, selectFiles({ root, paths: [join(root, 'packages/*/src')] }))).toEqual(all)
+  })
+})
+
+describe('groupByProject', () => {
+  test('gives each file the nearest project', () => {
+    const root = project({
+      'tsconfig.json': include('packages'),
+      'packages/a/tsconfig.json': include('src'),
+      ...sources('packages/a/src/index.ts', 'packages/b/src/index.ts'),
+    })
+    expect(group(root)).toEqual({
+      projects: {
+        'packages/a/tsconfig.json': ['packages/a/src/index.ts'],
+        'tsconfig.json': ['packages/b/src/index.ts'],
+      },
+      findings: [],
+    })
+  })
+
+  test('follows a tsconfig with only references', () => {
+    const root = project({
+      'packages/a/tsconfig.json': solution('./tsconfig.app.json', './node'),
+      'packages/a/tsconfig.app.json': include('src'),
+      'packages/a/node/tsconfig.json': include('../scripts'),
+      ...sources('packages/a/src/index.ts', 'packages/a/scripts/run.ts'),
+    })
+    expect(group(root, selectFiles({ root, paths: ['packages'] }))).toEqual({
+      projects: {
+        'packages/a/node/tsconfig.json': ['packages/a/scripts/run.ts'],
+        'packages/a/tsconfig.app.json': ['packages/a/src/index.ts'],
+      },
+      findings: [],
+    })
+  })
+
+  test('survives references that point at each other', () => {
+    const root = project({
+      'packages/a/tsconfig.json': solution('./tsconfig.b.json'),
+      'packages/a/tsconfig.b.json': solution('./tsconfig.json'),
+      ...sources('packages/a/src/index.ts'),
+    })
+    expect(group(root)).toEqual({
+      projects: {},
+      findings: [finding('packages/a/src/index.ts', MISSING)],
+    })
+  })
+
+  test('reports a file outside every project', () => {
+    const root = project({
+      'packages/a/tsconfig.json': include('src'),
+      'packages/b/tsconfig.json': include('src/index.ts'),
+      ...sources(
+        'packages/a/src/index.ts',
+        'packages/b/src/index.ts',
+        'packages/b/src/loose.ts',
+        'packages/c/src/one.ts',
+        'packages/c/src/two.ts',
+      ),
+    })
+    expect(group(root)).toEqual({
+      projects: {
+        'packages/a/tsconfig.json': ['packages/a/src/index.ts'],
+        'packages/b/tsconfig.json': ['packages/b/src/index.ts'],
+      },
+      findings: [
+        finding('packages/b/src/loose.ts', MISSING),
+        finding('packages/c/src/one.ts', MISSING),
+        finding('packages/c/src/two.ts', MISSING),
+      ],
+    })
+  })
+
+  test('does not look above the root', () => {
+    const outer = project({
+      'tsconfig.json': include('repo'),
+      ...sources('repo/packages/a/src/index.ts'),
+    })
+    expect(group(join(outer, 'repo'))).toEqual({
+      projects: {},
+      findings: [finding('packages/a/src/index.ts', MISSING)],
+    })
+  })
+
+  test.each([
+    ['baseUrl', json({ compilerOptions: { baseUrl: '.' }, include: ['src'] }), BASE_URL],
+    ['broken JSON', '{"include":[', "']' expected."],
+    ['text that is not JSON', 'nope', "'{' expected."],
+    ['a missing extended package', json({ extends: '@no/pkg', include: ['src'] }), "'@no/pkg'"],
+    ['a missing extended file', json({ extends: './no.json', include: ['src'] }), 'no.json'],
+    ['a missing reference', solution('./no.json'), "no.json' not found."],
+    ['a missing reference folder', solution('./no'), 'not found.'],
+    ['an unknown option', json({ compilerOptions: { nope: 1 }, include: ['src'] }), "'nope'"],
+  ])('reports an invalid tsconfig: %s', (_name, config, message) => {
+    const root = project({
+      'packages/a/tsconfig.json': config,
+      'packages/b/tsconfig.json': include('src'),
+      ...sources('packages/a/src/one.ts', 'packages/a/src/two.ts', 'packages/b/src/index.ts'),
+    })
+    expect(group(root)).toEqual({
+      projects: { 'packages/b/tsconfig.json': ['packages/b/src/index.ts'] },
+      findings: [finding('packages/a/tsconfig.json', expect.stringContaining(message))],
+    })
+  })
+
+  test('reports an invalid referenced tsconfig once and keeps its valid neighbour', () => {
+    const root = project({
+      'packages/a/tsconfig.json': solution('./tsconfig.bad.json', './tsconfig.app.json'),
+      'packages/a/tsconfig.bad.json': json({
+        compilerOptions: { baseUrl: '.' },
+        include: ['test'],
+      }),
+      'packages/a/tsconfig.app.json': include('src'),
+      ...sources('packages/a/src/index.ts', 'packages/a/test/one.ts', 'packages/a/test/two.ts'),
+    })
+    expect(group(root, selectFiles({ root, paths: ['packages'] }))).toEqual({
+      projects: { 'packages/a/tsconfig.app.json': ['packages/a/src/index.ts'] },
+      findings: [finding('packages/a/tsconfig.bad.json', BASE_URL)],
+    })
+  })
+
+  test('keeps the files of a project with a type package that is not installed', () => {
+    const root = project({
+      'packages/a/tsconfig.json': json({
+        compilerOptions: { types: ['nothing'] },
+        include: ['src'],
+      }),
+      ...sources('packages/a/src/index.ts'),
+    })
+    expect(group(root)).toEqual({
+      projects: { 'packages/a/tsconfig.json': ['packages/a/src/index.ts'] },
+      findings: [],
+    })
+  })
+
+  test('works when the root is a symbolic link', () => {
+    const real = project({
+      'packages/a/tsconfig.json': include('src'),
+      ...sources('packages/a/src/index.ts', 'packages/b/src/loose.ts'),
+    })
+    const root = link(real, join(temporaryFolder(), 'linked'))
+    const files = selectFiles({ root })
+    expect(local(real, files)).toEqual(['packages/a/src/index.ts', 'packages/b/src/loose.ts'])
+    for (const list of [files, files.map((file) => join(root, relative(real, file)))]) {
+      const { projects, findings } = groupByProject({ api, root, files: list })
+      expect([...projects]).toEqual([
+        [join(real, 'packages/a/tsconfig.json'), [join(real, 'packages/a/src/index.ts')]],
+      ])
+      expect(findings).toEqual([finding('packages/b/src/loose.ts', MISSING)])
+    }
+  })
+
+  test('matches a file behind a linked folder', () => {
+    const root = project({ 'packages/a/tsconfig.json': include('src'), ...sources('shared/x.ts') })
+    link(join(root, 'shared'), join(root, 'packages/a/src'))
+    expect(group(root)).toEqual({
+      projects: { 'packages/a/tsconfig.json': ['packages/a/src/x.ts'] },
+      findings: [],
+    })
+  })
+})
+
+describe('project', () => {
+  test.each([
+    ['published', "import { Result } from '@sozai/result'\nexport const a = Result.ok(1)\n"],
+    [
+      'next',
+      "import type { Execution } from '@sozai/execution'\nimport type { AsyncResult } from '@sozai/result'\nexport const a = (value: Execution<1, Error>): AsyncResult<1, Error | 'interrupted'> => value\n",
+    ],
+  ])('provides the %s Sozai types', (sozai, source) => {
+    const root = project(
+      {
+        'package.json': json({ type: 'module' }),
+        'tsconfig.json': json({
+          compilerOptions: { module: 'nodenext', strict: true, skipLibCheck: true },
+          include: ['src'],
+        }),
+        'src/index.ts': source,
+      },
+      { sozai },
+    )
+    const config = join(root, 'tsconfig.json')
+    const snapshot = api.createSnapshot({ openProjects: [config] })
+    const { program } = snapshot.getConfiguredProject(config)
+    expect(program.getSemanticDiagnostics(join(root, 'src/index.ts'))).toEqual([])
+    snapshot.dispose()
+  })
+})
