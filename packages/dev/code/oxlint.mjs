@@ -19,6 +19,8 @@ const OPTIONS = [
 const UNUSED = /^Unused (?:oxlint|eslint)-disable directive/
 const TYPESCRIPT = /^typescript\((.+)\)$/
 const TYPE_ERROR = /^TS\d+$/
+const MINIFIED = 'oxlint always skips minified files (*.min.*), rename them or leave them out'
+const NO_FILES = 'No files found to lint'
 const MESSAGES = {
   'typescript/no-floating-promises':
     'wait for it with await, handle the error, or use void if the function handles its own errors',
@@ -32,6 +34,7 @@ function execute(args, cwd) {
     OXLINT_TSGOLINT_PATH: lintBackend(),
     PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter),
   }
+  delete env.OXLINT_TSGOLINT_DANGEROUSLY_SUPPRESS_PROGRAM_DIAGNOSTICS
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [toolPath('oxlint', 'oxlint'), ...args], { cwd, env })
     const stdout = []
@@ -59,13 +62,15 @@ function readReport({ signal, stdout, stderr }, count) {
   try {
     report = JSON.parse(stdout)
   } catch (cause) {
-    throw new Error(`oxlint did not report its findings, fix what it says below:\n${output}`, {
-      cause,
-    })
+    const hint = stdout.startsWith(NO_FILES) ? `. ${MINIFIED}` : ''
+    throw new Error(
+      `oxlint did not report its findings, fix what it says below${hint}:\n${output}`,
+      { cause },
+    )
   }
   if (report.number_of_files !== count) {
     throw new Error(
-      `oxlint checked ${report.number_of_files} of ${count} files, make sure each file exists and is listed once:\n${output}`,
+      `oxlint checked ${report.number_of_files} of ${count} files, make sure each file exists and is listed once. ${MINIFIED}:\n${output}`,
     )
   }
   return report

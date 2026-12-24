@@ -43,9 +43,13 @@ function rootFiles(program) {
   return new Set(program.getRootFileNames().filter((name) => known.has(name)))
 }
 
-function otherName(names, file) {
-  const real = realpathSync(file)
-  return [...names].find((name) => realPath(name) === real)
+function namesByRealPath(names) {
+  const byRealPath = new Map()
+  for (const name of names) {
+    const real = realPath(name)
+    if (!byRealPath.has(real)) byRealPath.set(real, name)
+  }
+  return byRealPath
 }
 
 function readProject(api, config) {
@@ -102,20 +106,36 @@ export function groupByProject({ api, root, files }) {
     if (loaded.invalid) return BROKEN
     if (loaded.files.has(file)) return { config }
 
-    const name = otherName(loaded.files, file)
-    let result = name === undefined ? undefined : { name }
+    let result
     for (const reference of loaded.references) {
       const found = find(file, reference, visited)
       if (found?.config) return found
-      if (found === BROKEN || result === undefined) result = found
+      result ??= found
     }
     return result
+  }
+
+  function findOtherName(file, searched) {
+    const real = realpathSync(file)
+    for (const config of searched) {
+      const loaded = configs.get(config)
+      if (loaded.invalid) continue
+
+      loaded.byRealPath ??= namesByRealPath(loaded.files)
+      const name = loaded.byRealPath.get(real)
+      if (name !== undefined) return { name }
+    }
+  }
+
+  function locate(file, config) {
+    const searched = new Set()
+    return find(file, config, searched) ?? findOtherName(file, searched)
   }
 
   for (const file of files) {
     const path = isInside(realRoot, file) ? file : realpathSync(file)
     const config = nearestConfig(realRoot, path)
-    const found = config && find(path, config, new Set())
+    const found = config && locate(path, config)
     if (found === undefined) report(path, MISSING)
     else if (found.name !== undefined) report(path, knownAs(relative(realRoot, found.name)))
     else if (found !== BROKEN) {

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, symlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { runOxlint } from '../code/oxlint.mjs'
 import { project, temporaryFolder } from './project.mjs'
@@ -146,6 +146,17 @@ test('a missing types entry is a finding on the tsconfig', async () => {
   })
 })
 
+test('an environment variable cannot hide tsconfig errors', async () => {
+  vi.stubEnv('OXLINT_TSGOLINT_DANGEROUSLY_SUPPRESS_PROGRAM_DIAGNOSTICS', 'true')
+  onTestFinished(() => vi.unstubAllEnvs())
+  const input = setup(
+    { 'src/a.ts': 'export const a = 1\n' },
+    { 'tsconfig.json': tsconfig({ types: ['nope'] }) },
+  )
+  const { findings } = await runOxlint(input)
+  expect(places(findings)).toEqual([at('tsconfig.json', 1, 'typescript/tsconfig-error')])
+})
+
 test('lost global types are findings on the tsconfig', async () => {
   const input = setup(
     { 'src/a.ts': 'export const a = (value: string) => value\n' },
@@ -270,6 +281,17 @@ describe('throws', () => {
     const { root, files } = setup(snippet('load()'))
     const input = { root, files: [...files, join(root, 'src/gone.ts')] }
     await throwsWith(input, 'checked 1 of 2 files', '"number_of_files": 1')
+  })
+
+  test.each([
+    ['next to other files', ['src/a.ts', 'src/b.min.ts']],
+    ['alone', ['src/b.min.ts']],
+  ])('on a minified file %s', async (_name, paths) => {
+    const sources = Object.fromEntries(paths.map((path) => [path, 'export const a = 1\n']))
+    await throwsWith(
+      setup(sources),
+      'oxlint always skips minified files (*.min.*), rename them or leave them out',
+    )
   })
 
   test('when oxlint ends by a signal', async () => {
