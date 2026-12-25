@@ -263,7 +263,8 @@ Run `pnpm run lint` to format and lint all packages. Run before committing.
 | Category | Convention | Example |
 |----------|-----------|---------|
 | React components | PascalCase | `UserProfile.tsx` |
-| Utilities and non-component files | camelCase | `messageTransport.ts` |
+| React hooks | camelCase, as the hook | `useProfile.ts` |
+| All other modules | kebab-case | `message-transport.ts` |
 | Configuration files | kebab-case | `vite.main.config.ts` |
 | Test files | `.test.ts` suffix | `tokenizer.test.ts` |
 | Generated files | Never edit manually | `lib/`, `__generated__/`, `.gen.ts` |
