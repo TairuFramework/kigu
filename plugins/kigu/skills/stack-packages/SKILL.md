@@ -184,8 +184,8 @@ Provides OpenTelemetry tracing, context propagation, and log bridging for stack 
 
 ### `@sozai/result` and `@sozai/execution` -- Expected Failures
 
-- `Result<V, E>` and `AsyncResult<V, E>` hold a value or an expected failure. TypeScript checks that callers handle it.
-- `Execution<V, E>` adds laziness, cancellation, one deadline for a chain of steps, and a `retry` that decides about every declared failure.
+- `Result<V, E>` and `AsyncResult<V, E>` hold a value or an expected failure. TypeScript makes callers check `ok` before they read the value.
+- `Execution<V, E>` adds laziness, cancellation, one deadline for a chain of steps, and a `retry` that decides about every declared failure. It does not retry a thrown error.
 
 **When to use:** the `kigu:conventions` skill says when to return a failure and when to throw.
 

@@ -23,7 +23,7 @@ Canonical coding conventions for every TairuFramework stack repo. Single source 
 | Type imports | `import type { Foo }` | `import('...').Foo` |
 | Function bodies | `{}` when multi-line | multi-line implicit-return arrow |
 | Comments | tool directives only | code comments |
-| Expected failures | `Result<V, E>` from `@sozai/result` | hand-written `{ ok: false }` unions, `catch` with class checks |
+| Expected failures | `Result<V, E>` from `@sozai/result` | hand-written `{ ok: false }` unions, `catch` with class checks for our own errors |
 | Placeholder values | real value, optional field, or throw | `{ id: '' }` to satisfy typecheck |
 | Scope of change | only what the request requires | drive-by refactors and "improvements" |
 | Build/tooling config | leave untouched unless the request is about it | "fixing" package.json scripts, lint config, `.npmrc` |
@@ -308,6 +308,9 @@ The check rejects other forms, missing reasons and comments that are no longer n
 
 Return a failure that the caller should act on, so that its type is visible. Throw everything else.
 
+This section needs the versions of `@sozai/result`, `@sozai/execution` and `@sozai/error` with typed failures.
+In a repository with earlier versions, keep throwing.
+
 | Situation | Use |
 |-----------|-----|
 | The caller should act on a failure | `Result` or `AsyncResult` from `@sozai/result` |
@@ -316,9 +319,19 @@ Return a failure that the caller should act on, so that its type is visible. Thr
 | More than two states, such as `idle`, `running`, `failed` | A plain union |
 | Data sent over RPC, to a worker or to storage | A plain type described by the schema |
 
-- Name the failure type in every signature. Use a coded error if the failure may be thrown, logged or sent on, and a literal such as `'not-finite'` for a local verdict.
-- Do not declare plain `Error` subclasses as failures. TypeScript cannot tell two of them apart if they have the same shape.
-- To declare a thrown error, recognise it with `Registry.match(cause, ...reasons)` in `Result.attempt` or `AsyncResult.attempt`. Every other error is still thrown.
+- Name the failure type in every signature.
+  - Use a coded error if the failure may be thrown, logged or sent on: `RegistryError<typeof Registry, 'REASON'>`.
+  - Use a literal such as `'not-finite'` for a local verdict.
+- Do not declare plain `Error` subclasses side by side as failures. TypeScript cannot tell two of them apart if they have the same shape.
+- For a generic subclass of `CodedError`, follow the `@sozai/error` README. Otherwise `instanceof` turns its reason into `any`.
+- To declare a thrown error, recognise it in the second function of `Result.attempt` or `AsyncResult.attempt`.
+  - Use `Registry.match(cause, ...reasons)`, or `Registry.matchAny` if the error can come from a peer. Unlike `Registry.is`, both ignore wrapped errors.
+  - Use a class check only for errors from outside the stack.
+  - Return `undefined` for any other error. `attempt` then throws it again.
+- Always write the branch for a failure. TypeScript only makes you check `ok` before you read the value.
+- If the result itself may be missing, compare with `false`: `if (check?.ok === false)`. `!check?.ok` treats a missing result as a failure.
+- An `Execution` retries only declared failures and timed-out attempts. A thrown error ends it at once. Do not retry a timed-out attempt if the operation is not safe to repeat. Before you replace a retry loop, list every failure that it must still retry.
+- Do not use an `Execution` where the caller must wait until the work has ended. After a timeout or an abort, the step may still run.
 - Do not return `{ ok: true } | { ok: false }` unions by hand.
 
 Keep throwing, with `orThrow()` at the edge:
@@ -328,7 +341,8 @@ Keep throwing, with `orThrow()` at the edge:
 - to a caller that only sees thrown errors, such as `retry()` or `withSpan`;
 - from an RPC handler, which sends errors by throwing.
 
-Results have methods, and coded errors do not survive JSON. Before you send one, copy its fields to a plain object and convert the error with `toErrorObject`.
+Coded errors do not survive JSON. Before you send or store a result, convert its coded error with `toErrorObject`.
+WARNING -- check `isPublicError(error)` before you send one to a peer. `toErrorObject` does not check, and the message and data can be private.
 
 If you change state before an `await`, reset it with `try/finally` or a `catch` that throws again. An unexpected error skips the code after the `await`, also with an `AsyncResult`.
 
