@@ -32,6 +32,11 @@ on:
         type: boolean
         required: false
         default: false
+      code-check:
+        description: "Run the caller repo check:code script"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -75,6 +80,10 @@ jobs:
       - name: Check error codes
         if: ${{ inputs.error-codes-check }}
         run: pnpm exec kigu-check-error-codes check
+
+      - name: Check promises, switches and results
+        if: ${{ inputs.code-check }}
+        run: pnpm run check:code
 
       - name: Check skills
         if: ${{ inputs.skills-check }}

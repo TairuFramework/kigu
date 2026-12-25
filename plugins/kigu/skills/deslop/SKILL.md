@@ -47,7 +47,7 @@ Out of scope: new constants for literals, new headers, URL encoding, response va
 | Hand-rolled async helper | `new Promise((resolve) => setTimeout`, local retry loops | `sleep`, `retry` and `defer` from `@sozai/async`. |
 | Default no-op callback | `= () => {}` | Make the parameter optional and call it with `?.()`. |
 | Compat re-export | `export { x as y }`, re-export-only modules | Delete it and update the importers. |
-| Silent swallow | `.catch(() => {})`, empty `catch {}`, `void promise` | Await and propagate, or handle the error explicitly. An empty `catch` inside a retry loop means the loop becomes `retry` from `@sozai/async`, which throws on exhaustion. |
+| Silent swallow | `.catch(() => {})`, empty `catch {}`, `void load()` when `load` does not handle its own errors | Await and propagate, or handle the error explicitly. An empty `catch` inside a retry loop means the loop becomes `retry` from `@sozai/async`, which throws on exhaustion. |
 | Placeholder value | `?? ''`, `?? 0`, `'x'` | Model absence with `null` or a missing branch, per conventions. |
 
 ## React

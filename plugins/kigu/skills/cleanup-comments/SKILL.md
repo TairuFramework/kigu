@@ -81,7 +81,8 @@ The tool keeps these directives and executable documentation:
 
 - Biome ignore variants, TypeScript `@ts-*`, triple-slash reference and AMD module directives.
 - Pure and no-side-effects annotations, JSX pragmas, Istanbul/c8/v8 coverage ignores.
-- Vite ignores, webpack annotations, ESLint disables, Prettier ignores.
+- Vite ignores, webpack annotations, ESLint and oxlint disables, Prettier ignores.
+- `// kigu-allow ignored-result: <reason>`, an exception of `kigu-check-code`.
 - Vitest/Jest environment pragmas (`@vitest-environment`, `@jest-environment`).
 - Bare `/** @internal */`, which drives tsc `stripInternal` and TypeDoc `excludeInternal`.
   Strip rewrites `@internal` plus prose to the bare tag.

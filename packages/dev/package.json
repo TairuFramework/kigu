@@ -1,6 +1,6 @@
 {
   "name": "@kigu/dev",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Shared dev toolchain preset",
   "repository": {
     "type": "git",
@@ -14,19 +14,26 @@
     "./tsconfig.json": "./tsconfig.json"
   },
   "bin": {
+    "kigu-check-code": "./check-code.mjs",
     "kigu-check-comments": "./check-comments.mjs",
     "kigu-check-error-codes": "./check-error-codes.mjs",
-    "kigu-check-skills": "./check-skills.mjs"
+    "kigu-check-skills": "./check-skills.mjs",
+    "kigu-types": "./types.mjs"
   },
   "files": [
     "biome.json",
+    "check-code.mjs",
     "check-skills.mjs",
+    "code",
+    "oxlint.json",
     "swc.json",
     "tsconfig.json",
     "README.md",
     "LICENSE",
     "check-comments.mjs",
-    "check-error-codes.mjs"
+    "check-error-codes.mjs",
+    "toolchain.mjs",
+    "types.mjs"
   ],
   "dependencies": {
     "@biomejs/biome": "catalog:",
@@ -35,10 +42,18 @@
     "@types/node": "catalog:",
     "@vitest/ui": "catalog:",
     "del-cli": "catalog:",
+    "oxlint": "1.99.0",
+    "tsrs": "7.1.0",
     "tsx": "catalog:",
     "turbo": "catalog:",
-    "typescript": "^7.1.2",
+    "typescript": "7.1.2",
     "vitest": "catalog:"
+  },
+  "devDependencies": {
+    "@sozai/async": "^0.4.7",
+    "@sozai/execution": "^0.2.3",
+    "@sozai/result": "^0.2.2",
+    "oxlint-tsgolint": "7.1.2000"
   },
   "publishConfig": {
     "access": "public"
