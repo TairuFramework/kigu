@@ -66,12 +66,13 @@ run `KIGU_COMPILER=typescript kigu-types --noEmit`. The variable does not work f
 `kigu-check-code` finds failures that code ignores and that the compiler accepts.
 
 ```
-kigu-check-code [paths...] [--also <dir>]... [--root <dir>]
+kigu-check-code [paths...] [--also <dir>]... [--root <dir>] [--input]
 ```
 
 Without paths, it checks `packages/*/src` and `apps/*/src`. Paths replace these folders, and
 `--also` adds to them. Both accept folders, files and globs relative to the root.
-`--root` defaults to the current directory. Tests (`*.test.*`), stories (`*.stories.*`),
+`--root` defaults to the current directory. `--input` also reports parsed input that is used without
+a check, see [Unchecked input](#unchecked-input). Tests (`*.test.*`), stories (`*.stories.*`),
 declaration files and generated files (`*.gen.ts`, `*.gen.tsx`, `__generated__`) are left out.
 
 Build the packages first, because the check needs current types. Add a `check:code` script at the
@@ -88,6 +89,7 @@ Each finding is one line with the file, line, rule and what to do. Any finding f
 | `typescript/no-misused-promises` | An `async` function where the caller does not wait: `onClick={async () => …}` | Handle the errors in the function, then pass `() => void load()` |
 | `typescript/switch-exhaustiveness-check` | A `switch` without all cases and without a `default` | Add the missing cases |
 | `ignored-result` | A dropped `Result`, `AsyncResult` or `Execution`: `save()`, `await saveAsync()`, `void execution`, `onClick={save}` | Return it, check it, or drop it with `or()` or `recover()` |
+| `unchecked-input`, only with `--input` | Parsed input that gets a type without a check: `JSON.parse(text) as State` | Check it with `readJSON()`, `checkInput()` or a guard |
 | `type-error` | A type error in a checked file, because the other rules find nothing without types | Build the packages, then fix what is left |
 | `no-project`, `typescript/tsconfig-error` | A file outside every TypeScript project, a `tsconfig.json` with an error or `noCheck`, or a `jsconfig.json` nearer to the file than the `tsconfig.json` | Fix the `tsconfig.json`, or remove the `jsconfig.json` |
 | `exception` | An exception comment that is wrong or no longer needed | Do what the message says |
@@ -101,20 +103,44 @@ The `kigu:conventions` skill has examples of the right code. It says when a `swi
 
 An oxlint configuration or ignore file in the repo changes nothing.
 
+### Unchecked input
+
+Data from outside the program is `unknown` until something has checked it. With `--input`, the result of
+these calls must go into `unknown`:
+
+- `JSON.parse`, and `json()` without arguments if it returns `any` or `unknown`, or if the caller chooses its type
+- `parse` and `b64uToJSON` of `@sozai/json`, `json` of `@sozai/http-client`, and `fromJSONLines` of `@sozai/stream` without `decode`
+- `decodeMessage` and `parseMessage` of `@enkaku/transport`
+- `decodeSignedToken` and `verifyToken` of `@kokuin/token`. They may keep their own type, but not get a payload type
+- `decodeJSON` of `@kubun/db-adapter` and `decodeJSONColumn` of `@kubun/store-connector`
+
+```ts
+const value: unknown = JSON.parse(text)
+if (isState(value)) start(value)
+```
+
+A type argument, a typed or `any` destination, destructuring and a cast are reported. `as unknown` is accepted.
+A variable that holds the result must not be cast before a guard has narrowed it. Ruling out `null` or testing
+`typeof value === 'object'` is not enough. A cast of the variable to a type whose fields are all `unknown`, such as
+`Record<string, unknown>`, is accepted, because guards need it. So is a direct copy,
+`JSON.parse(JSON.stringify(state))`, where the destination accepts the type of `state`.
+
 ### Exceptions
 
 Fix the code first. If it is right as it is, write a comment on the line before, with a reason:
 
 ```ts
 // kigu-allow ignored-result: <reason>
+// kigu-allow unchecked-input: <reason>
 // oxlint-disable-next-line typescript/no-floating-promises -- <reason>
 ```
 
 The `oxlint-disable-next-line` form works for the three `typescript/` rules that check promises and
 switches, with one rule in each comment. It covers every finding of that rule on the next line.
-The `kigu-allow` form covers every ignored result that
-starts on the next line.
-If one line needs both, write `kigu-allow` first.
+The `kigu-allow` form covers every finding of the named rule that starts on the next line.
+If one line needs both forms, write `kigu-allow` first. A comment for `unchecked-input` is accepted
+without `--input` too. It holds if the same function wrote the text, or if a published signature must stay.
+"Trusted source" is not a reason.
 
 These fail: a missing reason or one without a letter or digit, a comment that is no longer needed, any other form for these rules
 (such as `eslint-disable` or a block comment), and a disable comment that names no rule.
@@ -139,12 +165,16 @@ that an exception is no longer needed, because the finding that it covers can be
 - **Callbacks whose result the callee ignores.** `items.map(() => save())` as a statement. A callback passed
   to a timer under another name, such as `const later = setTimeout`, and sometimes `addEventListener`.
   An `async` callback of a timer when only browser types are present.
+- **Unchecked input on a longer way.** A value that goes through a field or another function before it is cast,
+  a source that is passed on without a call, such as `lines.map(JSON.parse)`, and a guard that claims more than it tests.
 - **Hidden type errors.** `// @ts-ignore`, `// @ts-nocheck`, and a broken import inside the declaration
   file of a dependency: what they hide has no type, so the other rules find nothing.
 
-One case is reported although it is right: a callback that only stores its result, such as
+Some cases are reported although they are right. One is a callback that only stores its result, such as
 `() => (ref.current = save())`, when it is imported or a class member. The check follows names only inside
-the file. Pass an inline function, or write an exception.
+the file. Pass an inline function, or write an exception. The other is input that reaches `unknown` through a
+generic function, because the call itself gives `any`:
+`const values: Array<unknown> = lines.map((line) => JSON.parse(line))`. Write the return type: `(line): unknown =>`.
 
 ## Skills check
 

@@ -397,6 +397,22 @@ describe('unchecked input', () => {
     expect(run(root, { args: ['--input'] })).toEqual(passed(1))
   })
 
+  test('reports parsed input, and accepts an exception', () => {
+    const root = repo({
+      'packages/a/src/a.ts': code(
+        "export const a: string = JSON.parse('1')",
+        ALLOW_INPUT,
+        "export const b: string = JSON.parse('2')",
+      ),
+    })
+    expect(run(root, { args: ['--input'] })).toEqual(
+      failed(
+        "packages/a/src/a.ts:4 unchecked-input JSON.parse('1'): check it with readJSON(), checkInput() or a guard before you use it",
+        '1 problems in 1 files',
+      ),
+    )
+  })
+
   test('is checked only with --input', () => {
     const root = repo({ 'packages/a/src/a.ts': code('await load()') })
     const cli = withModules({ 'input.mjs': findingInput })
