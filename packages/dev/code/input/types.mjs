@@ -6,6 +6,10 @@ export function createInputTypes({ checker, TypeFlags }) {
   const nothing = TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void
 
   const partsOf = (type, flag) => (type.flags & flag ? type.getTypes() : [type])
+  const presentParts = (type) =>
+    partsOf(type, TypeFlags.Union).filter((part) => !(part.flags & nothing))
+  const intersectedParts = (type) =>
+    partsOf(type, TypeFlags.Union).flatMap((part) => partsOf(part, TypeFlags.Intersection))
   const isUnknown = (type) => (type.flags & TypeFlags.Unknown) !== 0
   const isAny = (type) => (type.flags & TypeFlags.Any) !== 0
 
@@ -18,21 +22,27 @@ export function createInputTypes({ checker, TypeFlags }) {
   const isObjectPart = (type) => (type.flags & (TypeFlags.Object | TypeFlags.Intersection)) !== 0
   const isObject = (type) => type != null && membersOf(type).every(isObjectPart)
 
+  function indexedType(type, name) {
+    const keys = /^\d+$/.test(name) ? TypeFlags.String | TypeFlags.Number : TypeFlags.String
+    return checker.getIndexInfosOfType(type).find(({ keyType }) => keyType.flags & keys)?.valueType
+  }
+
   function fieldTypes(type, name) {
     return membersOf(type)
       .filter(isObjectPart)
-      .map(
-        (part) =>
-          checker.getTypeOfPropertyOfType(part, name) ??
-          checker.getIndexInfosOfType(part)[0]?.valueType,
-      )
+      .map((part) => checker.getTypeOfPropertyOfType(part, name) ?? indexedType(part, name))
       .filter((field) => field != null)
   }
 
   const isVoid = (type) => (type.flags & TypeFlags.Void) !== 0
 
+  const isTypeParameter = (type) => (type.flags & TypeFlags.TypeParameter) !== 0
+
   const awaited = (type) => checker.getAwaitedType(type) ?? type
-  const isPromise = (type) => awaited(type).id !== type.id
+  const isPromise = (type) =>
+    checker.getTypeOfPropertyOfType(checker.getNonNullableType(type), 'then') != null &&
+    awaited(type).id !== type.id
+  const unwrapped = (type, isPromise) => (isPromise ? awaited(type) : type)
 
   function memberTypes(type) {
     const fields = checker.getPropertiesOfType(type)
@@ -56,9 +66,8 @@ export function createInputTypes({ checker, TypeFlags }) {
 
   function isWithoutClaims(type) {
     if (isUnknown(type)) return true
-    return partsOf(type, TypeFlags.Union).every(
-      (part) => part.flags & nothing || hasOnlyUnknownFields(part),
-    )
+    const parts = presentParts(type)
+    return parts.length > 0 && parts.every(hasOnlyUnknownFields)
   }
 
   function isUnnarrowedPart(type) {
@@ -67,7 +76,7 @@ export function createInputTypes({ checker, TypeFlags }) {
   }
 
   function isUnnarrowed(type) {
-    const parts = partsOf(type, TypeFlags.Union).filter((part) => !(part.flags & nothing))
+    const parts = presentParts(type)
     return parts.length > 0 && parts.every(isUnnarrowedPart)
   }
 
@@ -102,16 +111,19 @@ export function createInputTypes({ checker, TypeFlags }) {
   return {
     accepts,
     acceptsCopy,
-    awaited,
+    elementOf,
     fieldTypes,
+    intersectedParts,
     isAny,
     isObject,
     isOpenRecord,
     isPresent,
     isPromise,
+    isTypeParameter,
     isUnknown,
     isUnnarrowed,
     isVoid,
     isWithoutClaims,
+    unwrapped,
   }
 }

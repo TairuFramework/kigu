@@ -1,7 +1,11 @@
 export function createCastRules({ checker, mayBecome, syntax, ts, types }) {
   function holderOf(node) {
     const { parent } = node
-    if (ts.isVariableDeclaration(parent)) {
+    if (
+      ts.isVariableDeclaration(parent) ||
+      ts.isParameterDeclaration(parent) ||
+      ts.isBindingElement(parent)
+    ) {
       return ts.isIdentifier(parent.name) ? parent.name : undefined
     }
     if (!ts.isBinaryExpression(parent) || parent.right !== node) return
@@ -23,49 +27,59 @@ export function createCastRules({ checker, mayBecome, syntax, ts, types }) {
 
   function claimsNothing(cast) {
     const target = targetOf(cast)
-    if (types.isWithoutClaims(target)) return true
-    return types.isPromise(target) && types.isWithoutClaims(types.awaited(target))
+    return types.isWithoutClaims(types.unwrapped(target, types.isPromise(target)))
   }
 
-  function variablesOf(expression) {
+  function variablesOf(expression, isAwaited = false) {
     return syntax.outcomes(expression).flatMap((node) => {
-      if (ts.isIdentifier(node)) return [node]
-      if (ts.isAwaitExpression(node)) return variablesOf(node.expression)
-      if (syntax.isCast(node) && claimsNothing(node)) return variablesOf(node.expression)
+      if (ts.isIdentifier(node)) return [{ variable: node, isAwaited }]
+      if (ts.isAwaitExpression(node)) return variablesOf(node.expression, true)
+      if (syntax.isCast(node) && claimsNothing(node)) return variablesOf(node.expression, isAwaited)
       return []
     })
   }
 
-  function isUnchecked(variable, input) {
-    const type = types.awaited(checker.getTypeAtLocation(variable))
-    return types.isUnnarrowed(type) || (input.isWrapper === true && type.id === input.value.id)
+  function isUnchecked({ variable, symbol, input }) {
+    const type = types.unwrapped(checker.getTypeAtLocation(variable), input.isPromise)
+    if (types.isUnnarrowed(type)) return true
+    if (!input.isWrapper) return false
+    const declared = types.unwrapped(checker.getTypeOfSymbol(symbol), input.isPromise)
+    return [input.value, declared, checker.getNonNullableType(declared)].some(
+      ({ id }) => id === type.id,
+    )
   }
 
   function findUncheckedCasts(source, uses) {
     const held = uses
-      .map(({ input, place }) => ({ input, holder: holderOf(place.node) }))
+      .map(({ input, place }) => ({
+        input,
+        isPromise: place.isPromise,
+        holder: holderOf(place.node),
+      }))
       .filter(({ holder }) => holder !== undefined)
     if (held.length === 0) return []
 
     const names = new Set(held.map(({ holder }) => holder.text))
     const symbols = checker.getSymbolAtLocation(held.map(({ holder }) => holder))
 
-    function inputsIn(variable) {
+    function claimsInput({ target, variable, isAwaited }) {
       const symbol = checker.getSymbolAtLocation(variable)
-      return held.filter((_, index) => symbol != null && symbols[index]?.id === symbol.id)
+      if (symbol == null) return false
+      return held.some(({ input, isPromise }, index) => {
+        if (symbols[index]?.id !== symbol.id) return false
+        const claimed = types.unwrapped(target, isPromise && !isAwaited)
+        if (types.isWithoutClaims(claimed) || mayBecome(input, claimed)) return false
+        return isUnchecked({ variable, symbol, input })
+      })
     }
 
     function isUncheckedCast(cast) {
-      const variables = variablesOf(cast.expression).filter(({ text }) => names.has(text))
-      if (variables.length === 0 || claimsNothing(cast)) return false
-      const target = targetOf(cast)
-      const targets = [target, types.awaited(target)]
-      return variables.some((variable) =>
-        inputsIn(variable).some(
-          ({ input }) =>
-            isUnchecked(variable, input) && !targets.some((type) => mayBecome(input, type)),
-        ),
+      const variables = variablesOf(cast.expression).filter(({ variable }) =>
+        names.has(variable.text),
       )
+      if (variables.length === 0) return false
+      const target = targetOf(cast)
+      return variables.some((each) => claimsInput({ target, ...each }))
     }
 
     return collectCasts(source).filter(isUncheckedCast)

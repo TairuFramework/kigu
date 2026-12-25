@@ -23,7 +23,7 @@ export type HTTPClient = { json<T>(request: { url: string }): Promise<T> }
   ...declaredPackage(
     '@sozai/stream',
     `export type Options<T> = { maxSize?: number; decode?: (text: string) => T }
-export declare function fromJSONLines<T = unknown>(options?: Options<T>): ReadableStream<T>
+export declare function fromJSONLines<T = unknown>(options?: Options<T>): TransformStream<Uint8Array | string, T>
 `,
   ),
   ...declaredPackage(
@@ -83,6 +83,8 @@ declare const reply: HTTPResponse
 declare const schema: Schema<State>
 declare const lineOptions: Options<State>
 declare const token: Token<State>
+declare const openToken: Token
+declare const bytes: ReadableStream<Uint8Array | string>
 declare const tokenOrText: Token<State> | string
 declare const adapter: { kind: string }
 declare const maybe: ResponsePromise | undefined
@@ -121,10 +123,10 @@ export const bad = [
   'const { id } = JSON.parse(text); use(id)',
   'const e = (await response.json()) as State; use(e)',
   'const f: Promise<unknown> = JSON.parse(text); use(f)',
-  'const g: unknown = JSON.parse(text); use(g as State)',
-  'const h: unknown = JSON.parse(text); if (h != null) use(h as State)',
-  "const i: unknown = JSON.parse(text); if (typeof i === 'object' && i !== null) use(i as State)",
-  'const j: Promise<unknown> = response.json(); use((await j) as State)',
+  'const g: unknown = JSON.parse(text)\nuse(g as State)',
+  'const h: unknown = JSON.parse(text)\nif (h != null) use(h as State)',
+  "const i: unknown = JSON.parse(text)\nif (typeof i === 'object' && i !== null) use(i as State)",
+  'const j: Promise<unknown> = response.json()\nuse((await j) as State)',
   'const k = JSON.parse(JSON.stringify(42)) as State; use(k)',
   'const l = parse<State>(text); use(l)',
   'const m: State = parse(text); use(m)',

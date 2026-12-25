@@ -1,20 +1,28 @@
 import { CALL } from '../results/constants.mjs'
+import { createContentRules } from './content.mjs'
+
+const PASSES = ['catch', 'finally']
 
 export function createDestinationRules({ checker, syntax, ts, types }) {
+  const claimsContent = createContentRules({ checker, types })
+
   function afterHandler(node) {
     const access = node.parent
     if (!ts.isPropertyAccessExpression(access) || !ts.isCallExpression(access.parent)) return
     const call = access.parent
     if (call.expression !== access) return
-    if (access.name.text === 'finally' || syntax.catchCall(call)?.promise === node) return call
+    const { text } = access.name
+    const [handler] = call.arguments
+    const hasNoHandler = handler === undefined || syntax.isNothing(handler)
+    if (PASSES.includes(text) || (text === 'then' && hasNoHandler)) return call
   }
 
   function nextPlace({ node, isPromise, casts }) {
     const { parent } = node
     if (ts.isAwaitExpression(parent)) return { node: parent, isPromise: false, casts }
     if (syntax.isCast(parent)) {
-      const type = checker.getTypeFromTypeNode(parent.type)
-      return { node: parent, isPromise, casts: [...casts, isPromise ? types.awaited(type) : type] }
+      const target = types.unwrapped(checker.getTypeFromTypeNode(parent.type), isPromise)
+      return { node: parent, isPromise, casts: [...casts, target] }
     }
     const handled = isPromise ? afterHandler(node) : undefined
     if (handled !== undefined) return { node: handled, isPromise, casts }
@@ -50,8 +58,9 @@ export function createDestinationRules({ checker, syntax, ts, types }) {
     )
   }
 
-  function isUntypedVariable(node) {
-    const target = syntax.unwrap(node)
+  function goesIntoUntypedVariable(node) {
+    if (!isAssigned(node)) return false
+    const target = syntax.unwrap(node.parent.left)
     if (!ts.isIdentifier(target)) return false
     const declaration = checker.getSymbolAtLocation(target)?.valueDeclaration?.resolve()
     return (
@@ -100,31 +109,37 @@ export function createDestinationRules({ checker, syntax, ts, types }) {
   function destinationsOf({ node, isPromise }) {
     const signature = isPromise ? handlerSignature(node) : undefined
     if (signature !== undefined) return [checker.getParameterType(signature, 0)]
-    const found = contextsWithoutSatisfies(node)
-    return isPromise ? found.map(types.awaited) : found
+    return contextsWithoutSatisfies(node).map((type) => types.unwrapped(type, isPromise))
   }
 
   function mayBecome({ copied = [], isWrapper, value }, target) {
     if (types.isUnknown(target)) return true
-    if (isWrapper) return types.accepts(target, value)
+    if (isWrapper) return types.accepts(target, value) && !claimsContent(target, value)
     return copied.some((type) => types.acceptsCopy(target, type))
   }
 
   const isDropped = ({ node, isPromise }) =>
     isUnused(node) || (isPromise && handlerSignature(node)?.parameters.length === 0)
 
-  function isAccepted({ input, place }) {
-    if (input.isTyped) return false
-    if (place.casts.length > 0) return place.casts.every((target) => mayBecome(input, target))
-    if (types.isUnknown(input.value) || isDropped(place)) return true
-    const destinations = destinationsOf(place)
-    if (input.isWrapper) {
-      if (!destinations.some(types.isAny)) return true
-      return isAssigned(place.node) && isUntypedVariable(place.node.parent.left)
-    }
+  function acceptsAny(input, destinations) {
     if (destinations.length === 0) return false
     if (destinations.every((type) => types.isUnknown(type) || types.isVoid(type))) return true
     return destinations.some((type) => !types.isUnknown(type) && mayBecome(input, type))
+  }
+
+  function isAccepted({ input, place }) {
+    const { casts, node } = place
+    if (input.isTyped || !casts.every((target) => mayBecome(input, target))) return false
+    if (isDropped(place)) return true
+
+    const type = casts.at(-1) ?? input.value
+    const isUnknown = types.isUnknown(type)
+    if (casts.length > 0 && !isUnknown && !input.isWrapper) return true
+
+    const destinations = destinationsOf(place)
+    if (!isUnknown && !input.isWrapper) return acceptsAny(input, destinations)
+    if (destinations.some(types.isAny)) return goesIntoUntypedVariable(node)
+    return isUnknown || !destinations.some((target) => claimsContent(target, input.value))
   }
 
   return { isAccepted, mayBecome, placesOf }

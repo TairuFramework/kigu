@@ -4,12 +4,13 @@ import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { extname, isAbsolute, join, matchesGlob, relative, resolve } from 'node:path'
 import { ScriptTarget } from 'typescript/ast'
 
+import { allowedRule } from './code/allow-comment.mjs'
 import { closeCompiler, compiler, parseJS, scanJS } from './code/js-comments.mjs'
 
 const JS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
 const OTHER = new Set(['.rs', '.swift', '.kt', '.kts', '.java', '.css'])
 const JS_ALLOW =
-  /biome-ignore(?:-all|-start|-end)?\b|@ts-(?:expect-error|ignore|nocheck|check)\b|^\/\/\/\s*<(?:reference|amd-module)\b|[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@jsx(?:ImportSource|Runtime|Frag)?\b|(?:istanbul|c8|v8)\s+ignore\b|@?vite-ignore\b|webpack[A-Z]\w*\s*:|(?:es|ox)lint-disable[\w-]*|^\/\/ kigu-allow (?:ignored-result|unchecked-input): \S|prettier-ignore\b|^\/\*\s*(?:GraphQL|graphql|gql|sql|SQL|html|css)\s*\*\/$|@(?:vitest|jest)-environment\b|@(?:license|preserve)\b|^\/\*!/
+  /biome-ignore(?:-all|-start|-end)?\b|@ts-(?:expect-error|ignore|nocheck|check)\b|^\/\/\/\s*<(?:reference|amd-module)\b|[#@]__(?:PURE|NO_SIDE_EFFECTS)__|@jsx(?:ImportSource|Runtime|Frag)?\b|(?:istanbul|c8|v8)\s+ignore\b|@?vite-ignore\b|webpack[A-Z]\w*\s*:|(?:es|ox)lint-disable[\w-]*|prettier-ignore\b|^\/\*\s*(?:GraphQL|graphql|gql|sql|SQL|html|css)\s*\*\/$|@(?:vitest|jest)-environment\b|@(?:license|preserve)\b|^\/\*!/
 const RUST_DOC_ALLOW =
   /```|(?:^|\n)[\t ]*(?:\/\/[!/]|\*)?[\t ]*#[\t ]+(?:Safety|Panics|Errors)[\t ]*(?:#+[\t ]*)?(?:\*\/)?\r?$/m
 
@@ -123,7 +124,7 @@ function scan(path, text, extraAllow) {
     comment.allowed =
       extraAllow.some((regex) => regex.test(value)) ||
       (JS.has(extension)
-        ? JS_ALLOW.test(value)
+        ? JS_ALLOW.test(value) || allowedRule(value) !== undefined
         : extension === '.rs'
           ? comment.rustAllowed ||
             /^\/\/\s*(?:SAFETY:|rustfmt::)/.test(value) ||

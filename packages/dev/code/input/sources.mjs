@@ -27,6 +27,11 @@ export function createSourceRules({ checker, isLibrary, packageName, syntax, ts,
     return names
   }
 
+  function methodName(callee) {
+    if (ts.isPropertyAccessExpression(callee)) return callee.name.text
+    if (ts.isElementAccessExpression(callee)) return callee.argumentExpression.text
+  }
+
   function collectCalls(source) {
     const imported = importedNames(source)
     const calls = []
@@ -34,9 +39,7 @@ export function createSourceRules({ checker, isLibrary, packageName, syntax, ts,
     function visit(node) {
       if (ts.isCallExpression(node)) {
         const callee = syntax.unwrap(node.expression)
-        const name = ts.isPropertyAccessExpression(callee)
-          ? callee.name.text
-          : (imported.get(callee.text) ?? callee.text)
+        const name = methodName(callee) ?? imported.get(callee.text) ?? callee.text
         if (NAMES.has(name)) calls.push({ call: node, name })
       }
       node.forEachChild(visit)
@@ -65,13 +68,18 @@ export function createSourceRules({ checker, isLibrary, packageName, syntax, ts,
     )
   }
 
-  function givesAnyType({ call, signature, value }) {
+  const givesPromise = (signature) =>
+    types.isPromise((signature.getTarget() ?? signature).getReturnType())
+
+  function givesAnyType({ call, isPromise, signature, value }) {
     if (call.arguments.length > 0) return false
     if (types.isAny(value) || types.isUnknown(value)) return true
     const present = checker.getNonNullableType(value)
     return signature
       .getTypeArguments()
-      .some((type) => checker.getNonNullableType(types.awaited(type)).id === present.id)
+      .some(
+        (type) => checker.getNonNullableType(types.unwrapped(type, isPromise)).id === present.id,
+      )
   }
 
   const typeOf = (node) => (node === undefined ? undefined : checker.getTypeAtLocation(node))
@@ -124,14 +132,14 @@ export function createSourceRules({ checker, isLibrary, packageName, syntax, ts,
   function readSource({ call, name }) {
     const signature = checker.getResolvedSignature(call)
     const { declaration } = signature
-    const type = checker.getTypeAtLocation(call)
-    const value = types.awaited(type)
-    const input = { call, isPromise: types.isPromise(type), value }
+    const isPromise = givesPromise(signature)
+    const value = types.unwrapped(checker.getTypeAtLocation(call), isPromise)
+    const input = { call, isPromise, value }
 
     if (name === 'parse' && isMethodOfJSON(declaration, name)) {
       return { ...input, copied: copiedTypes(call) }
     }
-    const isBody = name === 'json' && givesAnyType({ call, signature, value })
+    const isBody = name === 'json' && givesAnyType({ call, isPromise, signature, value })
     if (!isBody && !isListed(declaration, name)) return
     if (hasDecoder({ call, name })) return
     if (name === LINES) return { ...input, ...readLines(signature) }

@@ -1,22 +1,18 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { ALLOWED, allowedRule, isReason } from './allow-comment.mjs'
 import { closeAfter, IncompleteError } from './failures.mjs'
 import { relativePath } from './findings.mjs'
 import { closeCompiler, scanJS } from './js-comments.mjs'
 
 const RULE = 'exception'
-const IGNORED = 'ignored-result'
-const UNCHECKED = 'unchecked-input'
-const ALLOWED = [IGNORED, UNCHECKED].join('|')
 const UNNEEDED = 'no longer needed, remove it'
 const NO_REASON = 'add a reason after --'
 const NO_NAME = 'name the rule'
 const ALLOW_FORM = `write // kigu-allow <${ALLOWED}>: <reason>`
 const MAY_HOLD = /-disable|kigu-allow/
 const DIRECTIVE = /^(?:(?:oxlint|eslint)-disable(?:-next-line|-line)?|kigu-allow)/
-const ALLOW = new RegExp(`^// kigu-allow (?<rule>${ALLOWED}): (?<reason>.*)`)
-const VISIBLE = /(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}]/u
 const END_OF_NAMES = /--|(?<!\S)-(?=\s)/
 const LINE_BREAKS = [
   ['a carriage return without a line feed', /\r(?!\n)/],
@@ -102,7 +98,7 @@ function oxlintProblem({ value, names, line, endLine }, unusedLines) {
   if (!OUR_RULES.has(accepted?.[1])) {
     return `write // oxlint-disable-next-line typescript/${ours} -- <reason>`
   }
-  if (!VISIBLE.test(accepted.groups.reason ?? '')) return NO_REASON
+  if (!isReason(accepted.groups.reason ?? '')) return NO_REASON
   if (unusedLines.some((unused) => unused >= line && unused <= endLine)) return UNNEEDED
 }
 
@@ -126,8 +122,8 @@ function checkFile({ directives, broken, findings, unusedLines, removed, isCheck
       const message = oxlintProblem(directive, unusedLines)
       if (message) problems.push({ line, message })
     } else {
-      const { rule, reason = '' } = value.match(ALLOW)?.groups ?? {}
-      if (!VISIBLE.test(reason)) {
+      const rule = allowedRule(value)
+      if (rule === undefined) {
         problems.push({ line, message: ALLOW_FORM })
         continue
       }

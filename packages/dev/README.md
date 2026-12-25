@@ -72,7 +72,8 @@ kigu-check-code [paths...] [--also <dir>]... [--root <dir>] [--input]
 Without paths, it checks `packages/*/src` and `apps/*/src`. Paths replace these folders, and
 `--also` adds to them. Both accept folders, files and globs relative to the root.
 `--root` defaults to the current directory. `--input` also reports parsed input that is used without
-a check, see [Unchecked input](#unchecked-input). Tests (`*.test.*`), stories (`*.stories.*`),
+a check, see [Unchecked input](#unchecked-input). Only `.ts`, `.tsx`, `.mts` and `.cts` files are checked, so
+JavaScript is not, even with `allowJs`. Tests (`*.test.*`), stories (`*.stories.*`),
 declaration files and generated files (`*.gen.ts`, `*.gen.tsx`, `__generated__`) are left out.
 
 Build the packages first, because the check needs current types. Add a `check:code` script at the
@@ -105,14 +106,15 @@ An oxlint configuration or ignore file in the repo changes nothing.
 
 ### Unchecked input
 
-Data from outside the program is `unknown` until something has checked it. With `--input`, the result of
-these calls must go into `unknown`:
+Data from outside the program is `unknown` until something has checked it. With `--input`, the value that
+these calls decode must go into `unknown`. The rule needs `strictNullChecks`, which `strict` turns on:
 
 - `JSON.parse`, and `json()` without arguments if it returns `any` or `unknown`, or if the caller chooses its type
-- `parse` and `b64uToJSON` of `@sozai/json`, `json` of `@sozai/http-client`, and `fromJSONLines` of `@sozai/stream` without `decode`
+- `parse` and `b64uToJSON` of `@sozai/json`, and `json` of `@sozai/http-client`
+- `fromJSONLines` of `@sozai/stream` without `decode`. The stream keeps its type, with `unknown` lines
 - `decodeMessage` of `@enkaku/transport`, and its `parseMessage` without a decoder
-- `decodeSignedToken` and `verifyToken` of `@kokuin/token`. They may keep their own type, but not go into `any` or
-  get a payload type. `verifyToken` may keep the payload type of a token that is already a typed object
+- `decodeSignedToken` and `verifyToken` of `@kokuin/token`. The token keeps its type, with an unknown payload. It must
+  not go into `any` or get a payload type. `verifyToken` may keep the payload type of a token that is already a typed object
 - `decodeJSON` of `@kubun/db-adapter` and `decodeJSONColumn` of `@kubun/store-connector`
 
 ```ts
@@ -120,7 +122,8 @@ const value: unknown = JSON.parse(text)
 if (isState(value)) start(value)
 ```
 
-A type argument, a typed or `any` destination, destructuring and a cast are reported. `as unknown` is accepted.
+A type argument other than `unknown`, a typed or `any` destination, destructuring and a cast are reported.
+`as unknown` is accepted, but the value must not go into `any` after it. A result that nobody uses is accepted.
 An assignment that is used as a value counts twice: `return (this.#state ??= JSON.parse(text))` needs an `unknown` field
 and an `unknown` return type. An `unknown` that comes only from `satisfies` does not count, because the value stays `any`.
 A variable that holds the result must not be cast before a guard has narrowed it. Ruling out `null` or testing
