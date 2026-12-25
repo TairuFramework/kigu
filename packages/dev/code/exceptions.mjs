@@ -7,13 +7,15 @@ import { closeCompiler, scanJS } from './js-comments.mjs'
 
 const RULE = 'exception'
 const IGNORED = 'ignored-result'
+const UNCHECKED = 'unchecked-input'
+const ALLOWED = [IGNORED, UNCHECKED].join('|')
 const UNNEEDED = 'no longer needed, remove it'
 const NO_REASON = 'add a reason after --'
 const NO_NAME = 'name the rule'
-const ALLOW_FORM = `write // kigu-allow ${IGNORED}: <reason>`
+const ALLOW_FORM = `write // kigu-allow <${ALLOWED}>: <reason>`
 const MAY_HOLD = /-disable|kigu-allow/
 const DIRECTIVE = /^(?:(?:oxlint|eslint)-disable(?:-next-line|-line)?|kigu-allow)/
-const ALLOW = /^\/\/ kigu-allow ignored-result: (?<reason>.*)/
+const ALLOW = new RegExp(`^// kigu-allow (?<rule>${ALLOWED}): (?<reason>.*)`)
 const VISIBLE = /(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}]/u
 const END_OF_NAMES = /--|(?<!\S)-(?=\s)/
 const LINE_BREAKS = [
@@ -113,7 +115,7 @@ function linesOfDirectives(directives) {
   return lines
 }
 
-function checkFile({ directives, broken, findings, unusedLines, removed, isChecked }) {
+function checkFile({ directives, broken, findings, unusedLines, removed, isChecked, rules }) {
   if (broken.length > 0) return broken
 
   const taken = linesOfDirectives(directives)
@@ -123,16 +125,21 @@ function checkFile({ directives, broken, findings, unusedLines, removed, isCheck
     if (keyword !== 'kigu-allow') {
       const message = oxlintProblem(directive, unusedLines)
       if (message) problems.push({ line, message })
-    } else if (!VISIBLE.test(value.match(ALLOW)?.groups.reason ?? '')) {
-      problems.push({ line, message: ALLOW_FORM })
     } else {
+      const { rule, reason = '' } = value.match(ALLOW)?.groups ?? {}
+      if (!VISIBLE.test(reason)) {
+        problems.push({ line, message: ALLOW_FORM })
+        continue
+      }
       let target = endLine + 1
       while (taken.has(target)) target++
       const allowed = findings.filter(
-        (finding) => finding.line === target && finding.rule === IGNORED && !removed.has(finding),
+        (finding) => finding.line === target && finding.rule === rule && !removed.has(finding),
       )
       for (const finding of allowed) removed.add(finding)
-      if (allowed.length === 0 && isChecked) problems.push({ line, message: UNNEEDED })
+      if (allowed.length === 0 && isChecked && rules.includes(rule)) {
+        problems.push({ line, message: UNNEEDED })
+      }
     }
   }
 
@@ -147,7 +154,7 @@ function checkFile({ directives, broken, findings, unusedLines, removed, isCheck
   return problems.sort((a, b) => a.line - b.line)
 }
 
-function judge({ root, files, checked = files, findings, unused }) {
+function judge({ root, files, checked = files, findings, unused, rules = [IGNORED] }) {
   const known = new Set(checked)
   const realRoot = realpathSync(root)
   const removed = new Set()
@@ -162,6 +169,7 @@ function judge({ root, files, checked = files, findings, unused }) {
       unusedLines: isChecked ? unusedHere.map(({ line }) => line) : [],
       removed,
       isChecked,
+      rules,
     })
     for (const { line, message } of problems) added.push({ file, line, rule: RULE, message })
   }

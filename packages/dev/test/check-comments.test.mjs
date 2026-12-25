@@ -530,6 +530,7 @@ test('kigu-check-comments accepts both forms', () => {
   const root = repo({
     'a.ts': [
       '// kigu-allow ignored-result: fired on purpose',
+      '// kigu-allow unchecked-input: written by this function',
       '// oxlint-disable-next-line typescript/no-floating-promises -- fired on purpose',
       'load()',
       '',
@@ -545,11 +546,13 @@ test('kigu-check-comments counts other kigu-allow comments', () => {
       '// kigu-allow ignored-result why',
       '/* kigu-allow ignored-result: why */',
       '// see kigu-allow ignored-result: why',
+      '// kigu-allow unchecked-input:',
+      '// kigu-allow unchecked-output: why',
       'load()',
       '',
     ].join('\n'),
   })
-  expect(counts(root).total.comments).toBe(4)
+  expect(counts(root).total.comments).toBe(6)
 })
 
 test('comments after JSX attribute strings are found and the strings are kept', () => {

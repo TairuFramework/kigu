@@ -16,7 +16,10 @@ const WAIT =
 const UNNEEDED = 'no longer needed, remove it'
 const REASON = 'add a reason after --'
 const NAME = 'name the rule'
-const ALLOW_FORM = 'write // kigu-allow ignored-result: <reason>'
+const ALLOW_FORM = 'write // kigu-allow <ignored-result|unchecked-input>: <reason>'
+const INPUT = 'unchecked-input'
+const ALLOW_INPUT = '// kigu-allow unchecked-input: written by this function'
+const BOTH = [IGNORED, INPUT]
 const form = (rule) => `write // oxlint-disable-next-line ${rule} -- <reason>`
 
 const NEXT_LINE = '// oxlint-disable-next-line'
@@ -26,11 +29,12 @@ const VALID = `${NEXT_LINE} ${FLOATING} -- fired on purpose`
 const exception = (line, message, file = 'a.ts') => ({ file, line, rule: 'exception', message })
 const ignored = (line, file = 'a.ts') => ({ file, line, rule: IGNORED, message: 'ignored' })
 const unusedAt = (line, file = 'a.ts') => ({ file, line })
+const unchecked = (line, file = 'a.ts') => ({ file, line, rule: INPUT, message: 'unchecked' })
 const lines = (...parts) => `${parts.join('\n')}\n`
 
-function apply(source, { findings = [], unused = [], path = 'a.ts' } = {}) {
+function apply(source, { findings = [], unused = [], rules, path = 'a.ts' } = {}) {
   const root = project({ [path]: source })
-  return applyExceptions({ root, files: [join(root, path)], findings, unused })
+  return applyExceptions({ root, files: [join(root, path)], findings, unused, rules })
 }
 
 describe('oxlint comments', () => {
@@ -191,6 +195,53 @@ describe('kigu-allow', () => {
   test('does not skip a line that has code and a comment', () => {
     const source = lines(ALLOW, `a() ${NEXT_LINE} no-console`, 'b()')
     expect(apply(source, { findings: [ignored(3)] })).toEqual([ignored(3), exception(1, UNNEEDED)])
+  })
+
+  test('accepts kigu-allow unchecked-input with a reason', () => {
+    const findings = [unchecked(2)]
+    expect(apply(lines(ALLOW_INPUT, 'a()'), { findings, rules: BOTH })).toEqual([])
+  })
+
+  test('an exception covers only its own rule', () => {
+    expect(apply(lines(ALLOW, 'a()'), { findings: [unchecked(2)], rules: BOTH })).toEqual([
+      unchecked(2),
+      exception(1, UNNEEDED),
+    ])
+    expect(apply(lines(ALLOW_INPUT, 'a()'), { findings: [ignored(2)], rules: BOTH })).toEqual([
+      ignored(2),
+      exception(1, UNNEEDED),
+    ])
+  })
+
+  test('two exceptions above one line cover one rule each', () => {
+    const findings = [ignored(3), unchecked(3)]
+    for (const comments of [
+      [ALLOW, ALLOW_INPUT],
+      [ALLOW_INPUT, ALLOW],
+    ]) {
+      expect(apply(lines(...comments, 'a()'), { findings, rules: BOTH })).toEqual([])
+    }
+  })
+
+  test('does not call an unchecked-input exception unneeded while the rule is off', () => {
+    expect(apply(lines(ALLOW_INPUT, 'a()'), { rules: [IGNORED] })).toEqual([])
+    expect(apply(lines(ALLOW_INPUT, 'a()'))).toEqual([])
+  })
+
+  test('calls an unneeded unchecked-input exception unneeded when the rule is on', () => {
+    expect(apply(lines(ALLOW_INPUT, 'a()'), { rules: BOTH })).toEqual([exception(1, UNNEEDED)])
+  })
+
+  test('asks for a reason of an unchecked-input exception while the rule is off', () => {
+    expect(apply(lines('// kigu-allow unchecked-input:', 'a()'), { rules: [IGNORED] })).toEqual([
+      exception(1, ALLOW_FORM),
+    ])
+  })
+
+  test('rejects an unknown rule name', () => {
+    expect(apply(lines('// kigu-allow unchecked-output: why', 'a()'), { rules: BOTH })).toEqual([
+      exception(1, ALLOW_FORM),
+    ])
   })
 
   test.each([

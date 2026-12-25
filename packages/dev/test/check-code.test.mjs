@@ -8,12 +8,13 @@ import { project, temporaryFolder } from './project.mjs'
 
 const PACKAGE = resolve(import.meta.dirname, '..')
 const CLI = join(PACKAGE, 'check-code.mjs')
-const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>]\n'
+const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>] [--input]\n'
 const FLOATING =
   'typescript/no-floating-promises wait for it with await, handle the error, or use void if the function handles its own errors'
 const IGNORED = 'ignored-result save(): use the result, or drop it with or() or recover()'
 const NO_PROJECT = 'no-project not part of a TypeScript project, add it to a tsconfig.json'
 const UNNEEDED = 'exception no longer needed, remove it'
+const ALLOW_INPUT = '// kigu-allow unchecked-input: written by this function'
 const BUILD_HINT =
   'Type errors hide other problems. If they come from an outdated build, build the packages and run this again.'
 const ALLOW = '// kigu-allow ignored-result: fired on purpose'
@@ -375,6 +376,90 @@ export function groupByProject(input) {
   })
 })
 
+describe('unchecked input', () => {
+  const Finding = 'unchecked-input parse(): check it'
+  const findingInput = `export function checkInput({ root }) {
+  return [{ file: 'packages/a/src/a.ts', line: 4, rule: 'unchecked-input', message: 'parse(): check it' }]
+}
+`
+  const Throwing = "export function checkInput() { throw new Error('input broke') }"
+
+  function withModules(modules) {
+    const cli = installed({})
+    for (const [name, source] of Object.entries(modules)) {
+      writeFileSync(join(dirname(cli), 'code', name), source)
+    }
+    return cli
+  }
+
+  test('--input is accepted', () => {
+    const root = repo({ 'packages/a/src/a.ts': GOOD })
+    expect(run(root, { args: ['--input'] })).toEqual(passed(1))
+  })
+
+  test('is checked only with --input', () => {
+    const root = repo({ 'packages/a/src/a.ts': code('await load()') })
+    const cli = withModules({ 'input.mjs': findingInput })
+    expect(run(root, { cli })).toEqual(passed(1))
+    expect(run(root, { cli, args: ['--input'] })).toEqual(
+      failed(`packages/a/src/a.ts:4 ${Finding}`, '1 problems in 1 files'),
+    )
+  })
+
+  test('accepts an exception, and calls it unneeded only with --input', () => {
+    const covered = repo({ 'packages/a/src/a.ts': code(ALLOW_INPUT, 'await load()') })
+    const unneeded = repo({
+      'packages/a/src/a.ts': code('await load()', ALLOW_INPUT, 'await load()'),
+    })
+    expect(run(unneeded)).toEqual(passed(1))
+    expect(run(unneeded, { args: ['--input'] })).toEqual(
+      failed(`packages/a/src/a.ts:5 ${UNNEEDED}`, '1 problems in 1 files'),
+    )
+    const cli = withModules({
+      'input.mjs': findingInput.replace('line: 4', 'line: 5'),
+    })
+    expect(run(covered, { cli, args: ['--input'] })).toEqual(passed(1))
+  })
+
+  test('a failure keeps the ignored results and calls no comment unneeded', () => {
+    const root = repo({ 'packages/a/src/a.ts': code('save()', ALLOW_INPUT, 'await load()') })
+    const cli = withModules({ 'input.mjs': Throwing })
+    expect(run(root, { cli, args: ['--input'] })).toEqual(
+      failed(
+        `packages/a/src/a.ts:4 ${IGNORED}`,
+        '1 problems in 1 files',
+        'Unchecked input was not checked: input broke',
+      ),
+    )
+  })
+
+  test('is checked when the ignored results cannot be', () => {
+    const root = repo({ 'packages/a/src/a.ts': code('await load()') })
+    const cli = withModules({
+      'input.mjs': findingInput,
+      'results.mjs': "export function checkResults() { throw new Error('results broke') }",
+    })
+    expect(run(root, { cli, args: ['--input'] })).toEqual(
+      failed(
+        `packages/a/src/a.ts:4 ${Finding}`,
+        '1 problems in 1 files',
+        'Ignored results were not checked: results broke',
+      ),
+    )
+  })
+
+  test('says that neither was checked when the compiler does not start', () => {
+    const root = repo({ 'packages/a/src/a.ts': GOOD })
+    const tsrs = fakeCompiler(NO_COMPILER)
+    expect(run(root, { cli: installed({ tsrs }), args: ['--input'] })).toEqual(
+      failed(
+        'Ignored results were not checked: no compiler here',
+        'Unchecked input was not checked: no compiler here',
+      ),
+    )
+  })
+})
+
 describe('types', () => {
   test('fails on an outdated build', () => {
     const root = repo({
@@ -435,7 +520,7 @@ describe('exceptions', () => {
     'load()',
   ]
   const verdicts = [
-    'packages/a/src/a.ts:8 exception write // kigu-allow ignored-result: <reason>',
+    'packages/a/src/a.ts:8 exception write // kigu-allow <ignored-result|unchecked-input>: <reason>',
     `packages/a/src/a.ts:9 ${IGNORED}`,
     'packages/a/src/a.ts:10 exception add a reason after --',
   ]
