@@ -171,8 +171,9 @@ that an exception is no longer needed, because the finding that it covers can be
 - **Unchecked input on a longer way.** A value that goes through a field, another function or a second variable before
   it is cast: `const copy = value; copy as State`. A field of a decoded token:
   `const { payload } = decodeSignedToken(text)`, then a cast of `payload`. A source that is passed on without a call,
-  such as `lines.map(JSON.parse)`, a function or a spread object inside `satisfies`, and a guard that claims more than
-  it tests.
+  such as `lines.map(JSON.parse)`, a function or a spread object inside `satisfies`, an object or array around the input
+  when its assignment is used as a value, `return (this.#state = { value: JSON.parse(text) })`, and a guard that claims
+  more than it tests.
 - **Hidden type errors.** `// @ts-ignore`, `// @ts-nocheck`, and a broken import inside the declaration
   file of a dependency: what they hide has no type, so the other rules find nothing.
 

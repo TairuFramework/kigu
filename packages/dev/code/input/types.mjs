@@ -11,11 +11,24 @@ export function createInputTypes({ checker, TypeFlags }) {
 
   const isPresent = (type) =>
     type != null && !isAny(type) && checker.getNonNullableType(type).id === type.id
-  const isObject = (type) =>
-    type != null &&
-    partsOf(type, TypeFlags.Union).every(
-      (part) => part.flags & (TypeFlags.Object | TypeFlags.Intersection),
+  const membersOf = (type) =>
+    partsOf(type, TypeFlags.Union).flatMap((part) =>
+      partsOf(checker.getBaseConstraintOfType(part) ?? part, TypeFlags.Union),
     )
+  const isObjectPart = (type) => (type.flags & (TypeFlags.Object | TypeFlags.Intersection)) !== 0
+  const isObject = (type) => type != null && membersOf(type).every(isObjectPart)
+
+  function fieldTypes(type, name) {
+    return membersOf(type)
+      .filter(isObjectPart)
+      .map(
+        (part) =>
+          checker.getTypeOfPropertyOfType(part, name) ??
+          checker.getIndexInfosOfType(part)[0]?.valueType,
+      )
+      .filter((field) => field != null)
+  }
+
   const isVoid = (type) => (type.flags & TypeFlags.Void) !== 0
 
   const awaited = (type) => checker.getAwaitedType(type) ?? type
@@ -90,6 +103,7 @@ export function createInputTypes({ checker, TypeFlags }) {
     accepts,
     acceptsCopy,
     awaited,
+    fieldTypes,
     isAny,
     isObject,
     isOpenRecord,

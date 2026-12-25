@@ -364,12 +364,22 @@ declare const typed: { json(): Promise<State>; other: { json(id: number): any } 
         'const b = [JSON.parse(text)] satisfies Array<unknown>; use(b[0].id)',
         "const c: { type: string; body: State } = { type: 'a', body: JSON.parse(text) } satisfies Message; use(c)",
         'const d = { list: [JSON.parse(text)] } satisfies { list: Array<unknown> }; use(d)',
+        "const i = async (): Promise<{ type: string; body: State }> => { return { type: 'a', body: JSON.parse(text) } satisfies Message }; use(i)",
+        "const j: Message | { type: string; body: State } = { type: 'a', body: JSON.parse(text) } satisfies Message; use(j)",
+        'const k = async (): Promise<Array<State>> => { return [JSON.parse(text)] satisfies Array<unknown> }; use(k)',
       ]
       const accepted = [
         "const e: Message = { type: 'a', body: JSON.parse(text) } satisfies Message; use(e)",
         "const f: Message | undefined = { type: 'a', body: JSON.parse(text) } satisfies Message; use(f)",
         'const g: Array<unknown> = [JSON.parse(text)] satisfies Array<unknown>; use(g)',
         "use({ type: 'a', body: JSON.parse(text) } satisfies Message)",
+        "const l = async (): Promise<Message> => { return { type: 'a', body: JSON.parse(text) } satisfies Message }; use(l)",
+        "const m = async (): Promise<Message> => { return { type: 'a', body: await response.json() } satisfies Message }; use(m)",
+        'const n = async (): Promise<Array<unknown>> => { return [JSON.parse(text)] satisfies Array<unknown> }; use(n)',
+        "use(new Promise<Message>((resolve) => resolve({ type: 'a', body: JSON.parse(text) } satisfies Message)))",
+        "const o: Message | { type: string } = { type: 'a', body: JSON.parse(text) } satisfies Message; use(o)",
+        'const p = async (): Promise<{ v: State | null }> => { return { v: JSON.parse(JSON.stringify(state)) } satisfies { v: unknown } }; use(p)',
+        'const q: { v: State } | { v: string } = { v: JSON.parse(JSON.stringify(state)) } satisfies { v: unknown }; use(q)',
         'const h: Record<string, unknown> = { a: JSON.parse(text) } satisfies { a: unknown }; use(h)',
       ]
       expect(reported([...statements, ...accepted])).toEqual(statements)
@@ -444,6 +454,7 @@ declare function replace(key: string, value: unknown): unknown
         'const b: Token<State> = await verifyToken({ token: text }); use(b)',
         'const f = await verifyToken<State>({ token }); use(f)',
         'const g = await verifyToken({ token: tokenOrText }); use(g)',
+        'use(async <T extends Token<State> | string,>(x: T) => verifyToken<State>({ token: x }))',
         'const h: any = await verifyToken({ token: text }); use(h)',
         'takeAny(decodeSignedToken(text))',
         'let j: any; j = await verifyToken({ token: text }); use(j)',
@@ -464,6 +475,7 @@ declare function replace(key: string, value: unknown): unknown
           'const c = decodeSignedToken(text) as Token; use(c as Token)',
           'const d: unknown = await verifyToken({ token: text }); use(d)',
           'const e = await verifyToken({ token }); use(e.payload.id)',
+          'use(async <T extends Token<State>,>(x: T) => verifyToken({ token: x }))',
         ]),
       ).toEqual([])
     })

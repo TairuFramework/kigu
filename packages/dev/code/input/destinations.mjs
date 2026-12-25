@@ -80,30 +80,28 @@ export function createDestinationRules({ checker, syntax, ts, types }) {
     return checker.getSignaturesOfType(checker.getTypeAtLocation(call.arguments[0]), CALL)[0]
   }
 
-  function partOf(type, name) {
-    const whole = checker.getNonNullableType(type)
-    return (
-      checker.getTypeOfPropertyOfType(whole, name) ??
-      checker.getIndexInfosOfType(whole)[0]?.valueType
-    )
+  function contextOf(node) {
+    const type = checker.getContextualType(node)
+    return type == null ? [] : [type]
   }
 
-  function contextWithoutSatisfies(expression) {
-    if (!syntax.isConstrained(expression)) return checker.getContextualType(expression)
+  function contextsWithoutSatisfies(expression) {
+    if (!syntax.isConstrained(expression)) return contextOf(expression)
     const { node } = syntax.placeOfUse(expression)
     const { parent } = node
     const isField = ts.isPropertyAssignment(parent)
-    if (!isField && !ts.isArrayLiteralExpression(parent)) return checker.getContextualType(node)
-    const whole = contextWithoutSatisfies(isField ? parent.parent : parent)
-    if (whole == null || types.isUnknown(whole)) return whole
-    return partOf(whole, isField ? parent.name.text : String(parent.elements.indexOf(node)))
+    if (!isField && !ts.isArrayLiteralExpression(parent)) return contextOf(node)
+    const name = isField ? parent.name.text : String(parent.elements.indexOf(node))
+    return contextsWithoutSatisfies(isField ? parent.parent : parent).flatMap((whole) =>
+      types.isUnknown(whole) ? [whole] : types.fieldTypes(whole, name),
+    )
   }
 
-  function destinationOf({ node, isPromise }) {
+  function destinationsOf({ node, isPromise }) {
     const signature = isPromise ? handlerSignature(node) : undefined
-    if (signature !== undefined) return checker.getParameterType(signature, 0)
-    const type = contextWithoutSatisfies(node)
-    if (type != null) return isPromise ? types.awaited(type) : type
+    if (signature !== undefined) return [checker.getParameterType(signature, 0)]
+    const found = contextsWithoutSatisfies(node)
+    return isPromise ? found.map(types.awaited) : found
   }
 
   function mayBecome({ copied = [], isWrapper, value }, target) {
@@ -119,13 +117,14 @@ export function createDestinationRules({ checker, syntax, ts, types }) {
     if (input.isTyped) return false
     if (place.casts.length > 0) return place.casts.every((target) => mayBecome(input, target))
     if (types.isUnknown(input.value) || isDropped(place)) return true
-    const destination = destinationOf(place)
+    const destinations = destinationsOf(place)
     if (input.isWrapper) {
-      if (destination === undefined || !types.isAny(destination)) return true
+      if (!destinations.some(types.isAny)) return true
       return isAssigned(place.node) && isUntypedVariable(place.node.parent.left)
     }
-    if (destination === undefined) return false
-    return types.isVoid(destination) || mayBecome(input, destination)
+    if (destinations.length === 0) return false
+    if (destinations.every((type) => types.isUnknown(type) || types.isVoid(type))) return true
+    return destinations.some((type) => !types.isUnknown(type) && mayBecome(input, type))
   }
 
   return { isAccepted, mayBecome, placesOf }
