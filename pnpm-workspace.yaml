@@ -18,6 +18,9 @@ catalog:
 
 catalogMode: prefer
 
+minimumReleaseAgeExclude:
+  - '@sozai/*'
+
 supportedArchitectures:
   cpu: [ current ]
   os: [ current ]
