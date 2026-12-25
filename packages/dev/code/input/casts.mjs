@@ -58,10 +58,12 @@ export function createCastRules({ checker, mayBecome, syntax, ts, types }) {
     function isUncheckedCast(cast) {
       const variables = variablesOf(cast.expression).filter(({ text }) => names.has(text))
       if (variables.length === 0 || claimsNothing(cast)) return false
-      const target = types.awaited(targetOf(cast))
+      const target = targetOf(cast)
+      const targets = [target, types.awaited(target)]
       return variables.some((variable) =>
         inputsIn(variable).some(
-          ({ input }) => isUnchecked(variable, input) && !mayBecome(input, target),
+          ({ input }) =>
+            isUnchecked(variable, input) && !targets.some((type) => mayBecome(input, type)),
         ),
       )
     }

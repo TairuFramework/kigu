@@ -22,7 +22,7 @@ export function checkInput({ api, compiler, root, projects }) {
       ts,
       types,
     })
-    const { isAccepted, mayBecome, placeOf } = createDestinationRules({
+    const { isAccepted, mayBecome, placesOf } = createDestinationRules({
       checker,
       syntax,
       ts,
@@ -31,10 +31,15 @@ export function checkInput({ api, compiler, root, projects }) {
     const { findUncheckedCasts } = createCastRules({ checker, mayBecome, syntax, ts, types })
 
     return function find(source) {
-      const uses = findSources(source).map((input) => ({ input, place: placeOf(input) }))
-      const accepted = uses.filter(isAccepted)
-      const refused = uses.filter((use) => !accepted.includes(use))
-      return [...refused.map(({ input }) => input.call), ...findUncheckedCasts(source, accepted)]
+      const inputs = findSources(source).map((input) =>
+        placesOf(input).map((place) => ({ input, place })),
+      )
+      const accepted = inputs.filter((uses) => uses.every(isAccepted))
+      const refused = inputs.filter((uses) => !accepted.includes(uses))
+      return [
+        ...refused.map(([{ input }]) => input.call),
+        ...findUncheckedCasts(source, accepted.flat()),
+      ]
     }
   }
 

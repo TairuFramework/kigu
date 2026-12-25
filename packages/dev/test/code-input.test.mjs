@@ -97,7 +97,7 @@ describe.each(['tsrs', 'typescript'])('with %s', (name) => {
         'use(decodeMessage<State>(text))',
         'use(parseMessage<State>(text))',
         "use(decodeJSON<State>('sqlite', text))",
-        'use(decodeJSONColumn<State>(text))',
+        'use(decodeJSONColumn(adapter, text) as State)',
         'use(reply.json<State>())',
         "use(await http.json<State>({ url: 'x' }))",
         "const untyped = await ky.get<State>('x').json(); use(untyped)",
@@ -113,13 +113,58 @@ describe.each(['tsrs', 'typescript'])('with %s', (name) => {
           'use(decodeMessage(text))',
           'use(parseMessage(text))',
           "use(decodeJSON('sqlite', text))",
-          'use(decodeJSONColumn(text))',
+          'use(decodeJSONColumn(adapter, text))',
           'use(reply.json())',
           "use(await http.json({ url: 'x' }))",
           "use(await ky.get('x').json())",
           'const rest: unknown = b64uToJSON(text); use(rest)',
         ]),
       ).toEqual([])
+    })
+
+    test('finds json() behind optional chaining and in generic functions', () => {
+      const statements = [
+        'const a = await maybe?.json<State>(); use(a)',
+        "const b = await maybeKy?.get('x').json<State>(); use(b)",
+        "const c = await maybeKy?.get<State>('x').json(); use(c)",
+        'const d: State | undefined = await maybe?.json<State>(); use(d)',
+        "const e = await maybeKy?.get('x').json<State | null>(); use(e)",
+        "use(async <T,>() => await ky.get('x').json<T>())",
+      ]
+      const accepted = ['const f: unknown = await maybe?.json(); use(f)']
+      expect(reported([...statements, ...accepted])).toEqual(statements)
+    })
+
+    test('parseMessage gives what a decoder returns', () => {
+      const statements = [
+        'use(parseMessage<State>(text, maybeDecode))',
+        'use(parseMessage<State>(text, undefined))',
+      ]
+      const accepted = [
+        'takeState(parseMessage(text, decodeState))',
+        'const a = parseMessage<State>(text, (line) => decodeState(line)); use(a)',
+      ]
+      expect(reported([...statements, ...accepted])).toEqual(statements)
+    })
+
+    test('a listed function that is not generic has no type given', () => {
+      const root = sources({
+        'node_modules/@kokuin/token/package.json':
+          '{"name":"@kokuin/token","type":"module","types":"./index.d.ts"}',
+        'node_modules/@kokuin/token/index.d.ts':
+          'export declare function decodeSignedToken(text: string): { payload: Record<string, unknown> }\n',
+        'node_modules/@sozai/stream/package.json':
+          '{"name":"@sozai/stream","type":"module","types":"./index.d.ts"}',
+        'node_modules/@sozai/stream/index.d.ts':
+          'export declare function fromJSONLines(): ReadableStream<unknown>\n',
+        'src/a.ts': `import { decodeSignedToken } from '@kokuin/token'
+import { fromJSONLines } from '@sozai/stream'
+export const a = decodeSignedToken('x')
+export const b = fromJSONLines()
+export const c: string = JSON.parse('1')
+`,
+      })
+      expect(checkFile(root).map(({ line }) => line)).toEqual([5])
     })
 
     test('accepts json() of ky with a schema', () => {
@@ -291,6 +336,45 @@ declare const typed: { json(): Promise<State>; other: { json(id: number): any } 
       expect(reported(['JSON.parse(text)', 'void response.json()'])).toEqual([])
     })
 
+    test('looks at the value of an assignment too', () => {
+      const accepted = [
+        'class A { #c: unknown; load(): unknown { return (this.#c ??= JSON.parse(text)) } }; use(A)',
+        'let b: Promise<unknown> | undefined; const b2 = (): Promise<unknown> => (b ??= response.json()); use(b2)',
+        'let c: unknown; let c2: unknown; c2 = c = JSON.parse(text); use([c, c2])',
+        'let d: unknown; const d2 = (): unknown => d ?? (d = JSON.parse(text)); use(d2)',
+        'const e: () => void = () => JSON.parse(text); use(e)',
+        'let f: unknown; for (f = JSON.parse(text); ok; f = JSON.parse(text)) use(f)',
+        'let g: unknown; const g2 = (g = JSON.parse(text), 1); use([g, g2])',
+        'let h: unknown; const h2: () => void = () => (h = JSON.parse(text)); use([h, h2])',
+        'let i; i = await verifyToken({ token: text }); use(i.payload.sub)',
+      ]
+      const statements = [
+        'let n: unknown; const n2 = (): State => n ?? (n = JSON.parse(text)); use(n2)',
+        'let j: unknown; const j2 = (j = JSON.parse(text)); use([j, j2])',
+        'let k: unknown; let k2: State; k2 = k = JSON.parse(text); use([k, k2])',
+        'let l: unknown; const l2: unknown = (l = JSON.parse(text)); use([l, l2 as State])',
+        'let m: Promise<unknown> | undefined; use((await (m ??= response.json())) as State)',
+      ]
+      expect(reported([...accepted, ...statements])).toEqual(statements)
+    })
+
+    test('an unknown that comes only from satisfies does not count', () => {
+      const statements = [
+        "const a = { type: 'a', body: JSON.parse(text) } satisfies Message; const a2: State = a.body; use(a2)",
+        'const b = [JSON.parse(text)] satisfies Array<unknown>; use(b[0].id)',
+        "const c: { type: string; body: State } = { type: 'a', body: JSON.parse(text) } satisfies Message; use(c)",
+        'const d = { list: [JSON.parse(text)] } satisfies { list: Array<unknown> }; use(d)',
+      ]
+      const accepted = [
+        "const e: Message = { type: 'a', body: JSON.parse(text) } satisfies Message; use(e)",
+        "const f: Message | undefined = { type: 'a', body: JSON.parse(text) } satisfies Message; use(f)",
+        'const g: Array<unknown> = [JSON.parse(text)] satisfies Array<unknown>; use(g)',
+        "use({ type: 'a', body: JSON.parse(text) } satisfies Message)",
+        'const h: Record<string, unknown> = { a: JSON.parse(text) } satisfies { a: unknown }; use(h)',
+      ]
+      expect(reported([...statements, ...accepted])).toEqual(statements)
+    })
+
     test('looks at where the promise goes after a handler', () => {
       const accepted = [
         'const a: unknown = await response.json().catch(() => undefined); use(a)',
@@ -298,6 +382,7 @@ declare const typed: { json(): Promise<State>; other: { json(id: number): any } 
         'const c: State = await response.json().then(toState); use(c)',
         'const d = await response.json().then((value: unknown) => toState(value)); use(d)',
         'const e: Promise<unknown> = response.json() as Promise<unknown>; use(e)',
+        'const k = await response.json().then(() => 1); use(k)',
       ]
       const statements = [
         'const f: State = await response.json().catch(() => undefined); use(f)',
@@ -319,6 +404,7 @@ declare const typed: { json(): Promise<State>; other: { json(id: number): any } 
           'const c = <T,>(value: T): T => JSON.parse(JSON.stringify(value)); use(c)',
           'takeState(JSON.parse(JSON.stringify(state)))',
           'const d: unknown = JSON.parse(JSON.stringify(state)); use(d as State)',
+          'use(<T,>(value: T): T => { const v: unknown = JSON.parse(JSON.stringify(value)); return v as T })',
           'const e = JSON.parse(JSON.stringify([state] as ReadonlyArray<State>)) as Array<State>; use(e)',
         ]),
       ).toEqual([])
@@ -355,9 +441,16 @@ declare function replace(key: string, value: unknown): unknown
     test('reports a payload type, also when it is inferred', () => {
       const statements = [
         'const a: Token<State> = decodeSignedToken(text); use(a)',
-        'const b = await verifyToken(token); use(b)',
+        'const b: Token<State> = await verifyToken({ token: text }); use(b)',
+        'const f = await verifyToken<State>({ token }); use(f)',
+        'const g = await verifyToken({ token: tokenOrText }); use(g)',
+        'const h: any = await verifyToken({ token: text }); use(h)',
+        'takeAny(decodeSignedToken(text))',
+        'let j: any; j = await verifyToken({ token: text }); use(j)',
+        'let k = [] as any; k = await verifyToken({ token: text }); use(k)',
+        'const i = await verifyToken({ token }); use(i as Token<State & { name: string }>)',
         'const c = decodeSignedToken(text) as Token<State>; use(c)',
-        'const d = (await verifyToken(text)) as unknown as State; use(d)',
+        'const d = (await verifyToken({ token: text })) as unknown as State; use(d)',
         'const e = decodeSignedToken(text); use(e as Token<State>)',
       ]
       expect(reported(statements)).toEqual(statements)
@@ -367,9 +460,10 @@ declare function replace(key: string, value: unknown): unknown
       expect(
         reported([
           'const a: Token = decodeSignedToken(text); use(a)',
-          'const b = await verifyToken<Record<string, unknown>>(text); use(b)',
+          'const b = await verifyToken<Record<string, unknown>>({ token: text }); use(b)',
           'const c = decodeSignedToken(text) as Token; use(c as Token)',
-          'const d: unknown = await verifyToken(text); use(d)',
+          'const d: unknown = await verifyToken({ token: text }); use(d)',
+          'const e = await verifyToken({ token }); use(e.payload.id)',
         ]),
       ).toEqual([])
     })

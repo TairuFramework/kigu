@@ -37,7 +37,7 @@ export declare function parseMessage<T = unknown>(text: string, decode?: (text: 
     `type Claims = Record<string, unknown>
 export type Token<P extends Claims = Claims> = { header: Claims; payload: P & { iss: string } }
 export declare function decodeSignedToken<P extends Claims = Claims>(token: string): Token<P>
-export declare function verifyToken<P extends Claims = Claims>(token: Token<P> | string): Promise<Token<P>>
+export declare function verifyToken<P extends Claims = Claims>(params: { token: Token<P> | string }): Promise<Token<P>>
 `,
   ),
   ...declaredPackage(
@@ -46,7 +46,7 @@ export declare function verifyToken<P extends Claims = Claims>(token: Token<P> |
   ),
   ...declaredPackage(
     '@kubun/store-connector',
-    'export declare function decodeJSONColumn<T = unknown>(value: unknown): T\n',
+    'export declare function decodeJSONColumn(adapter: { kind: string }, value: unknown): unknown\n',
   ),
   ...declaredPackage(
     'ky',
@@ -83,6 +83,12 @@ declare const reply: HTTPResponse
 declare const schema: Schema<State>
 declare const lineOptions: Options<State>
 declare const token: Token<State>
+declare const tokenOrText: Token<State> | string
+declare const adapter: { kind: string }
+declare const maybe: ResponsePromise | undefined
+declare const maybeKy: typeof ky | undefined
+declare const maybeDecode: ((text: string) => State) | undefined
+type Message = { type: string; body: unknown }
 declare function use(value: unknown): void
 declare function take(value: unknown): void
 declare function takeAny(value: any): void
@@ -123,7 +129,11 @@ export const bad = [
   'const l = parse<State>(text); use(l)',
   'const m: State = parse(text); use(m)',
   'const n = decodeSignedToken<State>(text); use(n)',
-  'const o = await verifyToken<State>(text); use(o)',
+  'const o = await verifyToken<State>({ token: text }); use(o)',
   'const p = fromJSONLines<State>(); use(p)',
   'const q = b64uToJSON(text); use(q)',
+  'class R { #c: unknown; load(): State { return (this.#c ??= JSON.parse(text)) } }; use(R)',
+  'class S { #c: unknown; async load(): Promise<State> { return (this.#c = await response.json()) } }; use(S)',
+  'let t: unknown; const t2: State = (t = JSON.parse(text)); use(t2)',
+  'let u: unknown; use(() => (u = JSON.parse(text)) as State)',
 ]

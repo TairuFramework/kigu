@@ -110,8 +110,9 @@ these calls must go into `unknown`:
 
 - `JSON.parse`, and `json()` without arguments if it returns `any` or `unknown`, or if the caller chooses its type
 - `parse` and `b64uToJSON` of `@sozai/json`, `json` of `@sozai/http-client`, and `fromJSONLines` of `@sozai/stream` without `decode`
-- `decodeMessage` and `parseMessage` of `@enkaku/transport`
-- `decodeSignedToken` and `verifyToken` of `@kokuin/token`. They may keep their own type, but not get a payload type
+- `decodeMessage` of `@enkaku/transport`, and its `parseMessage` without a decoder
+- `decodeSignedToken` and `verifyToken` of `@kokuin/token`. They may keep their own type, but not go into `any` or
+  get a payload type. `verifyToken` may keep the payload type of a token that is already a typed object
 - `decodeJSON` of `@kubun/db-adapter` and `decodeJSONColumn` of `@kubun/store-connector`
 
 ```ts
@@ -120,6 +121,8 @@ if (isState(value)) start(value)
 ```
 
 A type argument, a typed or `any` destination, destructuring and a cast are reported. `as unknown` is accepted.
+An assignment that is used as a value counts twice: `return (this.#state ??= JSON.parse(text))` needs an `unknown` field
+and an `unknown` return type. An `unknown` that comes only from `satisfies` does not count, because the value stays `any`.
 A variable that holds the result must not be cast before a guard has narrowed it. Ruling out `null` or testing
 `typeof value === 'object'` is not enough. A cast of the variable to a type whose fields are all `unknown`, such as
 `Record<string, unknown>`, is accepted, because guards need it. So is a direct copy,
@@ -165,16 +168,21 @@ that an exception is no longer needed, because the finding that it covers can be
 - **Callbacks whose result the callee ignores.** `items.map(() => save())` as a statement. A callback passed
   to a timer under another name, such as `const later = setTimeout`, and sometimes `addEventListener`.
   An `async` callback of a timer when only browser types are present.
-- **Unchecked input on a longer way.** A value that goes through a field or another function before it is cast,
-  a source that is passed on without a call, such as `lines.map(JSON.parse)`, and a guard that claims more than it tests.
+- **Unchecked input on a longer way.** A value that goes through a field, another function or a second variable before
+  it is cast: `const copy = value; copy as State`. A field of a decoded token:
+  `const { payload } = decodeSignedToken(text)`, then a cast of `payload`. A source that is passed on without a call,
+  such as `lines.map(JSON.parse)`, a function or a spread object inside `satisfies`, and a guard that claims more than
+  it tests.
 - **Hidden type errors.** `// @ts-ignore`, `// @ts-nocheck`, and a broken import inside the declaration
   file of a dependency: what they hide has no type, so the other rules find nothing.
 
-Some cases are reported although they are right. One is a callback that only stores its result, such as
+Some cases are reported although they are right. The first is a callback that only stores its result, such as
 `() => (ref.current = save())`, when it is imported or a class member. The check follows names only inside
-the file. Pass an inline function, or write an exception. The other is input that reaches `unknown` through a
+the file. Pass an inline function, or write an exception. The second is input that reaches `unknown` through a
 generic function, because the call itself gives `any`:
 `const values: Array<unknown> = lines.map((line) => JSON.parse(line))`. Write the return type: `(line): unknown =>`.
+The third is a cast of a variable that holds parsed input at another time. The check does not look at the order of
+assignments, so a cast before the parse, or after the variable got a checked value, is reported. Use a second variable.
 
 ## Skills check
 

@@ -8,7 +8,9 @@ const FUNCTIONS = new Map([
 ])
 const HTTP_CLIENT = '@sozai/http-client'
 const NAMES = new Set(['json', ...[...FUNCTIONS.values()].flat()])
-const TOKENS = ['decodeSignedToken', 'verifyToken']
+const VERIFY = 'verifyToken'
+const TOKENS = ['decodeSignedToken', VERIFY]
+const MESSAGE = 'parseMessage'
 const LINES = 'fromJSONLines'
 
 export function createSourceRules({ checker, isLibrary, packageName, syntax, ts, types }) {
@@ -66,14 +68,37 @@ export function createSourceRules({ checker, isLibrary, packageName, syntax, ts,
   function givesAnyType({ call, signature, value }) {
     if (call.arguments.length > 0) return false
     if (types.isAny(value) || types.isUnknown(value)) return true
-    return signature.getTypeArguments().some((type) => type.id === value.id)
+    const present = checker.getNonNullableType(value)
+    return signature
+      .getTypeArguments()
+      .some((type) => checker.getNonNullableType(types.awaited(type)).id === present.id)
   }
 
-  function hasDecoder(call) {
-    const [options] = call.arguments
-    if (options === undefined) return false
-    const decode = checker.getTypeOfPropertyOfType(checker.getTypeAtLocation(options), 'decode')
-    return decode != null && checker.getNonNullableType(decode).id === decode.id
+  const typeOf = (node) => (node === undefined ? undefined : checker.getTypeAtLocation(node))
+
+  function optionOf(call, name) {
+    const options = typeOf(call.arguments[0])
+    return options && checker.getTypeOfPropertyOfType(options, name)
+  }
+
+  function hasDecoder({ call, name }) {
+    if (name === LINES) return types.isPresent(optionOf(call, 'decode'))
+    return name === MESSAGE && types.isPresent(typeOf(call.arguments[1]))
+  }
+
+  function readToken({ call, name, signature }) {
+    const [payload] = signature.getTypeArguments()
+    const keepsPayload =
+      name === VERIFY && call.typeArguments === undefined && types.isObject(optionOf(call, 'token'))
+    return {
+      isWrapper: true,
+      isTyped: payload !== undefined && !keepsPayload && !types.isOpenRecord(payload),
+    }
+  }
+
+  function readLines(signature) {
+    const [line] = signature.getTypeArguments()
+    return { isWrapper: true, isTyped: line !== undefined && !types.isUnknown(line) }
   }
 
   function typesAtUseAndDeclaration(node) {
@@ -108,18 +133,9 @@ export function createSourceRules({ checker, isLibrary, packageName, syntax, ts,
     }
     const isBody = name === 'json' && givesAnyType({ call, signature, value })
     if (!isBody && !isListed(declaration, name)) return
-    if (name === LINES) {
-      if (hasDecoder(call)) return
-      return {
-        ...input,
-        isWrapper: true,
-        isTyped: !types.isUnknown(signature.getTypeArguments()[0]),
-      }
-    }
-    if (TOKENS.includes(name)) {
-      const [payload] = signature.getTypeArguments()
-      return { ...input, isWrapper: true, isTyped: !types.isOpenRecord(payload) }
-    }
+    if (hasDecoder({ call, name })) return
+    if (name === LINES) return { ...input, ...readLines(signature) }
+    if (TOKENS.includes(name)) return { ...input, ...readToken({ call, name, signature }) }
     const written = (call.typeArguments ?? []).map((node) => checker.getTypeFromTypeNode(node))
     return { ...input, isTyped: written.some((argument) => !types.isUnknown(argument)) }
   }

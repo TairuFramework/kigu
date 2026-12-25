@@ -15,6 +15,8 @@ const IGNORED = 'ignored-result save(): use the result, or drop it with or() or 
 const NO_PROJECT = 'no-project not part of a TypeScript project, add it to a tsconfig.json'
 const UNNEEDED = 'exception no longer needed, remove it'
 const ALLOW_INPUT = '// kigu-allow unchecked-input: written by this function'
+const FINDING = 'unchecked-input parse(): check it'
+const THROWING = "export function checkInput() { throw new Error('input broke') }"
 const BUILD_HINT =
   'Type errors hide other problems. If they come from an outdated build, build the packages and run this again.'
 const ALLOW = '// kigu-allow ignored-result: fired on purpose'
@@ -425,12 +427,10 @@ export function groupByProject(input) {
 })
 
 describe('unchecked input', () => {
-  const Finding = 'unchecked-input parse(): check it'
   const findingInput = `export function checkInput() {
   return [{ file: 'packages/a/src/a.ts', line: 4, rule: 'unchecked-input', message: 'parse(): check it' }]
 }
 `
-  const Throwing = "export function checkInput() { throw new Error('input broke') }"
 
   function withModules(modules) {
     const cli = installed({})
@@ -466,7 +466,7 @@ describe('unchecked input', () => {
     const cli = withModules({ 'input.mjs': findingInput })
     expect(run(root, { cli })).toEqual(passed(1))
     expect(run(root, { cli, args: ['--input'] })).toEqual(
-      failed(`packages/a/src/a.ts:4 ${Finding}`, '1 problems in 1 files'),
+      failed(`packages/a/src/a.ts:4 ${FINDING}`, '1 problems in 1 files'),
     )
   })
 
@@ -487,7 +487,7 @@ describe('unchecked input', () => {
 
   test('a failure keeps the ignored results and calls no comment unneeded', () => {
     const root = repo({ 'packages/a/src/a.ts': code('save()', ALLOW_INPUT, 'await load()') })
-    const cli = withModules({ 'input.mjs': Throwing })
+    const cli = withModules({ 'input.mjs': THROWING })
     expect(run(root, { cli, args: ['--input'] })).toEqual(
       failed(
         `packages/a/src/a.ts:4 ${IGNORED}`,
@@ -505,7 +505,7 @@ describe('unchecked input', () => {
     })
     expect(run(root, { cli, args: ['--input'] })).toEqual(
       failed(
-        `packages/a/src/a.ts:4 ${Finding}`,
+        `packages/a/src/a.ts:4 ${FINDING}`,
         '1 problems in 1 files',
         'Ignored results were not checked: results broke',
       ),

@@ -9,6 +9,15 @@ export function createInputTypes({ checker, TypeFlags }) {
   const isUnknown = (type) => (type.flags & TypeFlags.Unknown) !== 0
   const isAny = (type) => (type.flags & TypeFlags.Any) !== 0
 
+  const isPresent = (type) =>
+    type != null && !isAny(type) && checker.getNonNullableType(type).id === type.id
+  const isObject = (type) =>
+    type != null &&
+    partsOf(type, TypeFlags.Union).every(
+      (part) => part.flags & (TypeFlags.Object | TypeFlags.Intersection),
+    )
+  const isVoid = (type) => (type.flags & TypeFlags.Void) !== 0
+
   const awaited = (type) => checker.getAwaitedType(type) ?? type
   const isPromise = (type) => awaited(type).id !== type.id
 
@@ -82,10 +91,13 @@ export function createInputTypes({ checker, TypeFlags }) {
     acceptsCopy,
     awaited,
     isAny,
-    isWithoutClaims,
+    isObject,
     isOpenRecord,
+    isPresent,
     isPromise,
     isUnknown,
     isUnnarrowed,
+    isVoid,
+    isWithoutClaims,
   }
 }
