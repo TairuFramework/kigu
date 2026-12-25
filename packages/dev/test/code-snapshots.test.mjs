@@ -13,7 +13,7 @@ const tsconfig = (options) =>
     ...options,
   })
 const ignored = `import type { Result } from '@sozai/result'
-declare function save(): Result<number>
+declare function save(): Result<number, 'busy'>
 save()
 `
 

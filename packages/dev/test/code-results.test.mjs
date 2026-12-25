@@ -24,9 +24,9 @@ declare function on(cb: () => void): void
 
 const PUBLISHED = `import { lazy } from '@sozai/async'
 import type { AsyncResult, Result } from '@sozai/result'
-declare function save(): Result<number>
-declare function saveAsync(): Promise<Result<number>>
-declare function later(): AsyncResult<number>
+declare function save(): Result<number, 'busy'>
+declare function saveAsync(): Promise<Result<number, 'busy'>>
+declare function later(): AsyncResult<number, 'busy'>
 declare function safe(): Result<number, never>
 declare function safeAsync(): Promise<Result<number, never>>
 const delayed = () => lazy(saveAsync)
@@ -159,8 +159,8 @@ describe.each(['tsrs', 'typescript'])('with %s', (name) => {
     test('reports an execution, and a result inside a safe one', () => {
       expectReported(
         [
-          "new (await import('@sozai/execution')).Execution(() => 1)",
-          'void (null as unknown as Result<Result<number>, never>)',
+          "new (await import('@sozai/execution')).Execution(save)",
+          "void (null as unknown as Result<Result<number, 'busy'>, never>)",
         ],
         'published',
       )
@@ -790,7 +790,7 @@ make<Circle>()
       const root = sources(
         {
           'src/a.ts': `import { AsyncResult, ErrorResult } from '@sozai/result'
-class Failure<E extends Error> extends ErrorResult<number, E> {}
+class Failure<E extends Error> extends ErrorResult<E> {}
 class Task extends AsyncResult<number, never> {}
 declare function start(): Task
 declare function safe(): Failure<never>

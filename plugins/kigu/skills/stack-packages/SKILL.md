@@ -28,6 +28,8 @@ across all repos.
 | Custom codec logic | `@sozai/codec` | Base64, UTF-8, canonical JSON encoding/decoding |
 | Custom logging | `@sozai/log` | Structured logging (LogTape-based) |
 | Custom OTel wrappers | `@sozai/otel` | OpenTelemetry tracing, context propagation, log bridge |
+| `{ ok: true } \| { ok: false }` unions | `@sozai/result` | Expected failures in the type of a function |
+| Hand-written retry, timeout and cancellation around I/O | `@sozai/execution` | Lazy, cancellable steps with typed failures and retries |
 
 ---
 
@@ -180,6 +182,13 @@ Provides OpenTelemetry tracing, context propagation, and log bridging for stack 
 
 **When to use:** Any service that needs distributed tracing, log correlation, or observability. Use this instead of writing custom OTel boilerplate -- it handles span lifecycle, error recording, and cross-service context propagation consistently.
 
+### `@sozai/result` and `@sozai/execution` -- Expected Failures
+
+- `Result<V, E>` and `AsyncResult<V, E>` hold a value or an expected failure. TypeScript makes callers check `ok` before they read the value.
+- `Execution<V, E>` adds laziness, cancellation, one deadline for a chain of steps, and a `retry` that decides about every declared failure. It does not retry a thrown error.
+
+**When to use:** the `kigu:conventions` skill says when to return a failure and when to throw.
+
 ---
 
 ## Additional Packages
@@ -189,9 +198,7 @@ These packages are less commonly needed but available when relevant:
 | Package | Purpose |
 |---------|---------|
 | `@sozai/async` | Async utilities: Disposer, defer, interruptions, lazy loading |
-| `@sozai/result` | Result types for fallible operations (Ok/Error pattern) |
 | `@sozai/patch` | JSON Patch operations (RFC 6902) |
-| `@sozai/execution` | Execution chain management for middleware-like patterns |
 | `@kokuin/capability` | Capability delegation chains, revocation backend and checker |
 | `@sozai/flow` | Flow control and generator utilities |
 | `@sozai/generator` | Generator utilities and patterns |

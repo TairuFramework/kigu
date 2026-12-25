@@ -29,10 +29,10 @@ const tsconfig = (options) =>
 
 const PRELUDE = `import type { Result } from '@sozai/result'
 declare function load(): Promise<void>
-declare function save(): Result<number>
+declare function save(): Result<number, 'busy'>
 `
 const code = (...lines) => `${PRELUDE}${lines.join('\n')}\n`
-const GOOD = code('await load()', 'if (save().isError()) await load()')
+const GOOD = code('await load()', 'if (!save().ok) await load()')
 
 function repo(files, options = { sozai: 'published' }) {
   const all = { 'package.json': '{"type":"module"}' }
@@ -392,10 +392,10 @@ describe('types', () => {
   })
 
   test('prints a type error on one line', () => {
-    const root = repo({ 'packages/a/src/a.ts': code('export const ok = save().ok') })
+    const root = repo({ 'packages/a/src/a.ts': code('export const value = save().value') })
     expect(run(root)).toEqual(
       failed(
-        "packages/a/src/a.ts:4 type-error TS2339: Property 'ok' does not exist on type 'Result<number>'. Property 'ok' does not exist on type 'ErrorResult<number, Error>'.",
+        "packages/a/src/a.ts:4 type-error TS2339: Property 'value' does not exist on type 'Result<number, \"busy\">'. Property 'value' does not exist on type 'ErrorResult<\"busy\">'.",
         '1 problems in 1 files',
         BUILD_HINT,
       ),
