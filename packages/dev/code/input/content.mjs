@@ -17,10 +17,7 @@ export function createContentRules({ checker, types }) {
 
   return function claimsContent(target, value) {
     const claims = contentsOf(target).filter(
-      (content) =>
-        !types.isUnknown(content) &&
-        !types.isOpenRecord(content) &&
-        !types.isTypeParameter(content),
+      (content) => !types.isWithoutClaims(content) && !types.isTypeParameter(content),
     )
     if (claims.length === 0) return false
     const known = contentsOf(value)

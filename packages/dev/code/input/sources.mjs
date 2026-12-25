@@ -100,7 +100,7 @@ export function createSourceRules({ checker, isLibrary, packageName, syntax, ts,
       name === VERIFY && call.typeArguments === undefined && types.isObject(optionOf(call, 'token'))
     return {
       isWrapper: true,
-      isTyped: payload !== undefined && !keepsPayload && !types.isOpenRecord(payload),
+      isTyped: payload !== undefined && !keepsPayload && !types.isWithoutClaims(payload),
     }
   }
 

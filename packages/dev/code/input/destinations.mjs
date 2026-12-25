@@ -89,7 +89,21 @@ export function createDestinationRules({ checker, syntax, ts, types }) {
     return checker.getSignaturesOfType(checker.getTypeAtLocation(call.arguments[0]), CALL)[0]
   }
 
+  function literalAround({ parent }) {
+    if (ts.isPropertyAssignment(parent)) return parent.parent
+    if (ts.isArrayLiteralExpression(parent)) return parent
+  }
+
+  function isUntypedPattern(node) {
+    const { parent } = node
+    const literal = literalAround(node)
+    if (literal !== undefined) return isUntypedPattern(syntax.placeOfUse(literal).node)
+    if (!ts.isVariableDeclaration(parent) && !ts.isParameterDeclaration(parent)) return false
+    return parent.type === undefined && !ts.isIdentifier(parent.name)
+  }
+
   function contextOf(node) {
+    if (isUntypedPattern(node)) return []
     const type = checker.getContextualType(node)
     return type == null ? [] : [type]
   }
@@ -98,10 +112,10 @@ export function createDestinationRules({ checker, syntax, ts, types }) {
     if (!syntax.isConstrained(expression)) return contextOf(expression)
     const { node } = syntax.placeOfUse(expression)
     const { parent } = node
-    const isField = ts.isPropertyAssignment(parent)
-    if (!isField && !ts.isArrayLiteralExpression(parent)) return contextOf(node)
-    const name = isField ? parent.name.text : String(parent.elements.indexOf(node))
-    return contextsWithoutSatisfies(isField ? parent.parent : parent).flatMap((whole) =>
+    const literal = literalAround(node)
+    if (literal === undefined) return contextOf(node)
+    const name = parent === literal ? String(parent.elements.indexOf(node)) : parent.name.text
+    return contextsWithoutSatisfies(literal).flatMap((whole) =>
       types.isUnknown(whole) ? [whole] : types.fieldTypes(whole, name),
     )
   }
@@ -116,6 +130,13 @@ export function createDestinationRules({ checker, syntax, ts, types }) {
     if (types.isUnknown(target)) return true
     if (isWrapper) return types.accepts(target, value) && !claimsContent(target, value)
     return copied.some((type) => types.acceptsCopy(target, type))
+  }
+
+  function isGuarded(node) {
+    const { parent } = node
+    if (!ts.isCallExpression(parent)) return false
+    const predicate = checker.getTypePredicateOfSignature(checker.getResolvedSignature(parent))
+    return predicate !== undefined && parent.arguments[predicate.parameterIndex] === node
   }
 
   const isDropped = ({ node, isPromise }) =>
@@ -137,6 +158,7 @@ export function createDestinationRules({ checker, syntax, ts, types }) {
     if (casts.length > 0 && !isUnknown && !input.isWrapper) return true
 
     const destinations = destinationsOf(place)
+    if (destinations.some(types.isAny) && !place.isPromise && isGuarded(node)) return true
     if (!isUnknown && !input.isWrapper) return acceptsAny(input, destinations)
     if (destinations.some(types.isAny)) return goesIntoUntypedVariable(node)
     return isUnknown || !destinations.some((target) => claimsContent(target, input.value))

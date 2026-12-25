@@ -80,17 +80,6 @@ export function createInputTypes({ checker, TypeFlags }) {
     return parts.length > 0 && parts.every(isUnnarrowedPart)
   }
 
-  function isOpenRecord(type) {
-    const [index, ...others] = checker.getIndexInfosOfType(type)
-    return (
-      index !== undefined &&
-      others.length === 0 &&
-      (index.keyType.flags & TypeFlags.String) !== 0 &&
-      isUnknown(index.valueType) &&
-      checker.getPropertiesOfType(type).length === 0
-    )
-  }
-
   function elementOf(type, name) {
     const isNamed = type.objectFlags & REFERENCE && type.getSymbol()?.name === name
     return isNamed ? checker.getTypeArguments(type)[0] : undefined
@@ -116,7 +105,6 @@ export function createInputTypes({ checker, TypeFlags }) {
     intersectedParts,
     isAny,
     isObject,
-    isOpenRecord,
     isPresent,
     isPromise,
     isTypeParameter,

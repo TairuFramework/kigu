@@ -35,9 +35,32 @@ export declare function parseMessage<T = unknown>(text: string, decode?: (text: 
   ...declaredPackage(
     '@kokuin/token',
     `type Claims = Record<string, unknown>
-export type Token<P extends Claims = Claims> = { header: Claims; payload: P & { iss: string } }
-export declare function decodeSignedToken<P extends Claims = Claims>(token: string): Token<P>
-export declare function verifyToken<P extends Claims = Claims>(params: { token: Token<P> | string }): Promise<Token<P>>
+type SignedHeader = { [name: string]: unknown; typ: 'JWT'; alg: string }
+type SignedPayload = { [name: string]: unknown; iss: string; sub?: string; exp?: number }
+export type SignedToken<P extends Claims = Claims, H extends Claims = Claims> = {
+  data: string
+  header: SignedHeader & H
+  payload: SignedPayload & P
+  signature: string
+}
+export type UnsignedToken<P extends Claims = Claims, H extends Claims = Claims> = {
+  data?: string
+  header: { [name: string]: unknown; alg: 'none' } & H
+  payload: P
+  signature?: undefined
+}
+export type VerifiedToken<P extends Claims = Claims, H extends Claims = Claims> = SignedToken<P, H> & {
+  verifiedFor: 'read' | 'write'
+  verifiedPublicKey: Uint8Array
+}
+export type Token<P extends Claims = Claims, H extends Claims = Claims> =
+  | UnsignedToken<P, H>
+  | SignedToken<P, H>
+  | VerifiedToken<P, H>
+type Params<P extends Claims> = { token: Token<P> | string; keyPurpose?: 'read' | 'write' }
+export declare function decodeSignedToken<P extends Claims = Claims, H extends Claims = Claims>(token: string): SignedToken<P, H>
+export declare function verifyToken<P extends Claims = Claims>(params: Params<P> & { allowUnsigned?: false }): Promise<VerifiedToken<P>>
+export declare function verifyToken<P extends Claims = Claims>(params: Params<P> & { allowUnsigned: true }): Promise<Token<P>>
 `,
   ),
   ...declaredPackage(
@@ -64,7 +87,7 @@ export default ky
 }
 
 export const prelude = `import { decodeMessage, parseMessage } from '@enkaku/transport'
-import { decodeSignedToken, type Token, verifyToken } from '@kokuin/token'
+import { decodeSignedToken, type SignedToken, type Token, verifyToken } from '@kokuin/token'
 import { decodeJSON } from '@kubun/db-adapter'
 import { decodeJSONColumn } from '@kubun/store-connector'
 import type { HTTPClient, HTTPResponse } from '@sozai/http-client'

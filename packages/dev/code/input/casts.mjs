@@ -39,14 +39,9 @@ export function createCastRules({ checker, mayBecome, syntax, ts, types }) {
     })
   }
 
-  function isUnchecked({ variable, symbol, input }) {
+  function isUnchecked(variable, input) {
     const type = types.unwrapped(checker.getTypeAtLocation(variable), input.isPromise)
-    if (types.isUnnarrowed(type)) return true
-    if (!input.isWrapper) return false
-    const declared = types.unwrapped(checker.getTypeOfSymbol(symbol), input.isPromise)
-    return [input.value, declared, checker.getNonNullableType(declared)].some(
-      ({ id }) => id === type.id,
-    )
+    return types.isUnnarrowed(type) || (input.isWrapper === true && mayBecome(input, type))
   }
 
   function findUncheckedCasts(source, uses) {
@@ -69,7 +64,7 @@ export function createCastRules({ checker, mayBecome, syntax, ts, types }) {
         if (symbols[index]?.id !== symbol.id) return false
         const claimed = types.unwrapped(target, isPromise && !isAwaited)
         if (types.isWithoutClaims(claimed) || mayBecome(input, claimed)) return false
-        return isUnchecked({ variable, symbol, input })
+        return isUnchecked(variable, input)
       })
     }
 

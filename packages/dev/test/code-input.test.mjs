@@ -360,6 +360,27 @@ declare const typed: { json(): Promise<State>; other: { json(id: number): any } 
       expect(reported([...statements, ...accepted])).toEqual(statements)
     })
 
+    test('a guard may take the value as any', () => {
+      const accepted = [
+        'use(Array.isArray(JSON.parse(text)))',
+        'use(Array.isArray(await response.json()))',
+        'if (isAnyState(JSON.parse(text))) use(1)',
+        'use(Array.isArray(decodeMessage<unknown>(text)))',
+      ]
+      const statements = [
+        'use(takesTwo(1, JSON.parse(text)))',
+        'use(isKind(JSON.parse(text)))',
+        'use(Array.isArray(response.json()))',
+        'use(Array.isArray(JSON.parse(text).list))',
+        'use(Array.isArray(parse<State>(text)))',
+      ]
+      const start = `${prelude}declare function isAnyState(value: any): value is State
+declare function takesTwo(value: any, other: any): value is State
+declare function isKind(value: State | { name: string }): value is State
+`
+      expect(reported([...accepted, ...statements], { start })).toEqual(statements)
+    })
+
     test('a typed destination is reported', () => {
       const statements = [
         'takeState(JSON.parse(text))',
@@ -547,6 +568,51 @@ declare function replace(key: string, value: unknown): unknown
           'use(async <T extends Token<State>,>(x: T) => verifyToken({ token: x }))',
         ]),
       ).toEqual([])
+    })
+
+    test('a pattern without a type claims nothing', () => {
+      const accepted = [
+        'const { payload } = decodeSignedToken(text); use(payload)',
+        "const { payload: a } = await verifyToken({ token: text, keyPurpose: 'write' }); use(a)",
+        "const { payload: b } = await verifyToken({ token, keyPurpose: 'write' }); use(b.id)",
+        'const { payload: c, header } = decodeSignedToken(text); use([c, header])',
+        'const { payload: { iss } } = decodeSignedToken(text); use(iss)',
+        'const { data, ...rest } = decodeSignedToken(text); use([data, rest])',
+        'const { payload: d } = decodeSignedToken(text) as SignedToken; use(d)',
+        'const { payload: { sub = 1 } = {} } = decodeSignedToken(text); use(sub)',
+        'const { payload: e }: Token = decodeSignedToken(text); use(e)',
+        'const { readable } = fromJSONLines(); use(readable)',
+        'use(({ payload } = decodeSignedToken(text)) => payload)',
+        'use(verifyToken({ token: text }).then(({ payload }) => payload))',
+        'const { f: { payload: f } = decodeSignedToken(text) }: { f?: SignedToken } = {}; use(f)',
+        'let g: unknown; ({ payload: { iss: g } } = decodeSignedToken(text)); use(g)',
+        "let i2: unknown; ({ payload: i2 } = await verifyToken({ token, keyPurpose: 'write' })); use(i2)",
+        'const [m2, n2] = [decodeSignedToken(text), 1]; use([m2.payload.iss, n2])',
+        'const [{ payload: o2 }] = [decodeSignedToken(text)]; use(o2)',
+        'const { p2: { payload: p2 } } = { p2: decodeSignedToken(text) }; use(p2)',
+        'const [{ payload: q2 }, r2] = await Promise.all([verifyToken({ token: text }), response.text()]); use([q2, r2])',
+        'const [s2] = await Promise.all([verifyToken({ token })]); use(s2.payload.id)',
+        'for (const { payload: t2 } of [decodeSignedToken(text)]) use(t2)',
+        'const l2 = decodeSignedToken(text); use(l2 as SignedToken<{ id?: unknown }>)',
+        'let h: unknown; ({ payload: h } = decodeSignedToken(text)); use(h)',
+      ]
+      const statements = [
+        'const { id } = JSON.parse(text); use(id)',
+        'const [i] = JSON.parse(text); use(i)',
+        'use(({ id }: any = JSON.parse(text)) => id)',
+        'const { payload: j }: { payload: State } = decodeSignedToken<State>(text); use(j)',
+        'const { payload: k }: { payload: { iss: string; n?: number } } = await verifyToken({ token: openToken }); use(k)',
+        'const { payload: l }: any = decodeSignedToken(text); use(l)',
+        'const [r]: [any] = [decodeSignedToken(text)]; use(r)',
+        'const { s }: { s: any } = { s: decodeSignedToken(text) }; use(s)',
+        'const [t] = [JSON.parse(text)]; use(t)',
+        'let p: any; ({ payload: p } = decodeSignedToken(text)); use(p)',
+        "let q: any; ({ payload: q } = await verifyToken({ token, keyPurpose: 'write' })); use(q)",
+        'const { payload: m }: { payload: any } = decodeSignedToken(text); use(m)',
+        "const { payload: n } = await verifyToken<State>({ token: text, keyPurpose: 'write' }); use(n)",
+        'const { payload: o } = decodeSignedToken(text) as SignedToken<State>; use(o)',
+      ]
+      expect(reported([...accepted, ...statements])).toEqual(statements)
     })
 
     test('reports lines that are typed but not decoded', () => {

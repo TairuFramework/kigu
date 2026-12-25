@@ -123,7 +123,9 @@ if (isState(value)) start(value)
 ```
 
 A type argument other than `unknown`, a typed or `any` destination, destructuring and a cast are reported.
-`as unknown` is accepted, but the value must not go into `any` after it. A result that nobody uses is accepted.
+`as unknown` is accepted, but the value must not go into `any` after it. A library parameter of type `any` counts too,
+such as `console.log(await response.json())`: put the value into an `unknown` variable first. A guard may take it as
+`any`: `Array.isArray(JSON.parse(text))`. A result that nobody uses is accepted.
 An assignment that is used as a value counts twice: `return (this.#state ??= JSON.parse(text))` needs an `unknown` field
 and an `unknown` return type. An `unknown` that comes only from `satisfies` does not count, because the value stays `any`.
 A variable that holds the result must not be cast before a guard has narrowed it. Ruling out `null` or testing
@@ -173,7 +175,7 @@ that an exception is no longer needed, because the finding that it covers can be
   An `async` callback of a timer when only browser types are present.
 - **Unchecked input on a longer way.** A value that goes through a field, another function or a second variable before
   it is cast: `const copy = value; copy as State`. A field of a decoded token:
-  `const { payload } = decodeSignedToken(text)`, then a cast of `payload`. A source that is passed on without a call,
+  `const { payload } = decodeSignedToken(text)` is accepted, and a cast of `payload` after it is not found. A source that is passed on without a call,
   such as `lines.map(JSON.parse)`, a function or a spread object inside `satisfies`, an object or array around the input
   when its assignment is used as a value, `return (this.#state = { value: JSON.parse(text) })`, and a guard that claims
   more than it tests.
@@ -187,6 +189,8 @@ generic function, because the call itself gives `any`:
 `const values: Array<unknown> = lines.map((line) => JSON.parse(line))`. Write the return type: `(line): unknown =>`.
 The third is a cast of a variable that holds parsed input at another time. The check does not look at the order of
 assignments, so a cast before the parse, or after the variable got a checked value, is reported. Use a second variable.
+The fourth is `let payload` without a type that gets its value from a pattern, `({ payload } = decodeSignedToken(text))`.
+Write `let payload: unknown`.
 
 ## Skills check
 
