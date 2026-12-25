@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 
 import { applyExceptions } from './code/exceptions.mjs'
 import { byPlace, HIDING_RULES, TYPE_ERROR } from './code/findings.mjs'
+import { checkInput } from './code/input.mjs'
 import { runOxlint } from './code/oxlint.mjs'
 import { groupByProject } from './code/projects.mjs'
 import { checkResults } from './code/results.mjs'
@@ -12,9 +13,21 @@ import { selectFiles } from './code/select.mjs'
 import { isRunning, shareSnapshots } from './code/snapshots.mjs'
 import { loadCompiler } from './toolchain.mjs'
 
-const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>]'
+const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>] [--input]'
 const BUILD_HINT =
   'Type errors hide other problems. If they come from an outdated build, build the packages and run this again.'
+const IGNORED_RESULTS = {
+  rule: 'ignored-result',
+  run: checkResults,
+  checked: 'Ignored results were checked',
+  unchecked: 'Ignored results were not checked',
+}
+const UNCHECKED_INPUT = {
+  rule: 'unchecked-input',
+  run: checkInput,
+  checked: 'Unchecked input was checked',
+  unchecked: 'Unchecked input was not checked',
+}
 
 function readArguments() {
   const { positionals, values } = parseArgs({
@@ -22,13 +35,18 @@ function readArguments() {
     options: {
       also: { type: 'string', multiple: true, default: [] },
       root: { type: 'string', default: process.cwd() },
+      input: { type: 'boolean', default: false },
     },
   })
   const root = resolve(values.root)
   if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`--root ${root} is not a folder`)
   }
-  return { root, files: selectFiles({ root, paths: positionals, also: values.also }) }
+  return {
+    root,
+    files: selectFiles({ root, paths: positionals, also: values.also }),
+    checks: values.input ? [IGNORED_RESULTS, UNCHECKED_INPUT] : [IGNORED_RESULTS],
+  }
 }
 
 async function lint({ root, files }) {
@@ -43,76 +61,94 @@ async function lint({ root, files }) {
   }
 }
 
-function resultFailure(error) {
-  return `Ignored results were not checked: ${error.message}`
+function notChecked(checks, message) {
+  return checks.map(({ unchecked }) => `${unchecked}: ${message}`)
 }
 
-function stoppedFailure(error) {
-  return resultFailure({ message: `the compiler stopped, run this again: ${error.message}` })
+function stoppedMessage(error) {
+  return `the compiler stopped, run this again: ${error.message}`
 }
 
 function uncleanFailure(part, error) {
-  return `${part} were checked, but the compiler did not stop cleanly, run this again: ${error.message}`
+  return `${part}, but the compiler did not stop cleanly, run this again: ${error.message}`
 }
 
-function checkProjects({ api, compiler, root, files }) {
-  let findings = []
+function failureMessage(api, error) {
+  return isRunning(api) ? error.message : stoppedMessage(error)
+}
+
+function runCheck({ check, api, compiler, root, projects }) {
   try {
-    const grouped = groupByProject({ api, root, files })
-    findings = grouped.findings
-    const ignored = checkResults({ api, compiler, root, projects: grouped.projects })
-    const checked = new Set([...grouped.projects.values()].flat())
-    const missed = files.find((file) => !checked.has(file))
-    const isLost = missed && findings.length === 0
-    return {
-      findings: [...findings, ...ignored],
-      checked,
-      failure: isLost
-        ? resultFailure({
-            message: `${missed} is in no project, and the project lookup did not say so`,
-          })
-        : undefined,
-    }
+    return { findings: check.run({ api, compiler, root, projects }), failures: [] }
   } catch (error) {
     return {
-      findings: [...findings, ...(error.findings ?? [])],
-      failure: isRunning(api) ? resultFailure(error) : stoppedFailure(error),
+      findings: error.findings ?? [],
+      failures: notChecked([check], failureMessage(api, error)),
     }
   }
 }
 
-async function findIgnoredResults({ root, files }) {
+function checkProjects({ api, compiler, root, files, checks }) {
+  let grouped
+  try {
+    grouped = groupByProject({ api, root, files })
+  } catch (error) {
+    return {
+      findings: error.findings ?? [],
+      failures: notChecked(checks, failureMessage(api, error)),
+    }
+  }
+
+  const { projects } = grouped
+  const runs = checks.map((check) => runCheck({ check, api, compiler, root, projects }))
+  const findings = [...grouped.findings, ...runs.flatMap((run) => run.findings)]
+  const failures = runs.flatMap((run) => run.failures)
+  const checked = new Set([...projects.values()].flat())
+  const missed = files.find((file) => !checked.has(file))
+  if (missed && grouped.findings.length === 0) {
+    const message = `${missed} is in no project, and the project lookup did not say so`
+    const finished = checks.filter((_, index) => runs[index].failures.length === 0)
+    failures.push(...notChecked(finished, message))
+  }
+  return { findings, checked, failures }
+}
+
+async function checkWithCompiler({ root, files, checks }) {
   let api
   let compiler
   try {
     compiler = await loadCompiler()
     api = new compiler.API()
   } catch (error) {
-    return { findings: [], failure: resultFailure(error) }
+    return { findings: [], failures: notChecked(checks, error.message) }
   }
 
-  const results = checkProjects({ api: shareSnapshots(api), compiler, root, files })
+  const results = checkProjects({ api: shareSnapshots(api), compiler, root, files, checks })
   try {
     api.close()
   } catch (error) {
-    return { ...results, failure: results.failure ?? uncleanFailure('Ignored results', error) }
+    if (results.failures.length > 0) return results
+    return { ...results, failures: checks.map(({ checked }) => uncleanFailure(checked, error)) }
   }
   return results
 }
 
 function filesWithKnownNeed({ linted, results }) {
-  const complete = !linted.failure && !results.failure
+  const complete = !linted.failure && results.failures.length === 0
   const findings = [...linted.findings, ...results.findings]
   const hidden = findings.some(({ rule }) => HIDING_RULES.includes(rule))
   return complete && !hidden ? results.checked : []
 }
 
-function withExceptions({ root, files, checked, findings, unused }) {
+function withExceptions({ root, files, checked, findings, unused, rules }) {
   try {
-    return { findings: applyExceptions({ root, files, checked, findings, unused }) }
+    return { findings: applyExceptions({ root, files, checked, findings, unused, rules }) }
   } catch (error) {
     if (error.findings) {
-      return { findings: error.findings, failure: uncleanFailure('Exception comments', error) }
+      return {
+        findings: error.findings,
+        failure: uncleanFailure('Exception comments were checked', error),
+      }
     }
     return { findings, failure: `Exception comments were not checked: ${error.message}` }
   }
@@ -127,7 +163,7 @@ function printFindings(findings) {
   if (findings.some(({ rule }) => rule === TYPE_ERROR)) console.error(BUILD_HINT)
 }
 
-async function check({ root, files }) {
+async function check({ root, files, checks }) {
   if (files.length === 0) {
     console.error(`no source files found under ${root}`)
     return 1
@@ -135,7 +171,7 @@ async function check({ root, files }) {
 
   const [linted, results] = await Promise.all([
     lint({ root, files }),
-    findIgnoredResults({ root, files }),
+    checkWithCompiler({ root, files, checks }),
   ])
   const { findings, failure } = withExceptions({
     root,
@@ -143,8 +179,9 @@ async function check({ root, files }) {
     checked: filesWithKnownNeed({ linted, results }),
     findings: [...linted.findings, ...results.findings],
     unused: linted.unused,
+    rules: checks.map(({ rule }) => rule),
   })
-  const failures = [linted.failure, results.failure, failure].filter(Boolean)
+  const failures = [linted.failure, ...results.failures, failure].filter(Boolean)
   if (findings.length > 0) printFindings(findings)
   for (const text of failures) console.error(text)
   if (findings.length > 0 || failures.length > 0) return 1

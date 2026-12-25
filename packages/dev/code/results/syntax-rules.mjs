@@ -145,6 +145,7 @@ export function createSyntaxRules(ts) {
     isCast,
     isConstrained,
     isHeld,
+    isNothing,
     isStored,
     libraryCallback,
     outcomes,
