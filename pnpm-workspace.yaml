@@ -6,7 +6,7 @@ allowBuilds:
   esbuild: true
 
 catalog:
-  '@biomejs/biome': ^2.6.11
+  '@biomejs/biome': ^2.6.12
   '@swc/cli': ^0.8.2
   '@swc/core': ^1.16.32
   '@types/node': ^26.6.12
