@@ -23,6 +23,7 @@ Canonical coding conventions for every TairuFramework stack repo. Single source 
 | Type imports | `import type { Foo }` | `import('...').Foo` |
 | Function bodies | `{}` when multi-line | multi-line implicit-return arrow |
 | Comments | tool directives only | code comments |
+| Expected failures | `Result<V, E>` from `@sozai/result` | hand-written `{ ok: false }` unions, `catch` with class checks |
 | Placeholder values | real value, optional field, or throw | `{ id: '' }` to satisfy typecheck |
 | Scope of change | only what the request requires | drive-by refactors and "improvements" |
 | Build/tooling config | leave untouched unless the request is about it | "fixing" package.json scripts, lint config, `.npmrc` |
@@ -300,6 +301,36 @@ Write the comment on the line before the code, with the reason why the code is s
 The `oxlint` form also takes `typescript/no-misused-promises` and `typescript/switch-exhaustiveness-check`, one rule per comment.
 If one line needs both forms, write `kigu-allow` first.
 The check rejects other forms, missing reasons and comments that are no longer needed.
+
+---
+
+## 1.3. Expected failures
+
+Return a failure that the caller should act on, so that its type is visible. Throw everything else.
+
+| Situation | Use |
+|-----------|-----|
+| The caller should act on a failure | `Result` or `AsyncResult` from `@sozai/result` |
+| I/O that needs a retry, a timeout or cancellation, or that may not be needed | `Execution` from `@sozai/execution` |
+| A retry that must survive a restart | A stored next attempt time and `getBackoffDelay` from `@sozai/async` |
+| More than two states, such as `idle`, `running`, `failed` | A plain union |
+| Data sent over RPC, to a worker or to storage | A plain type described by the schema |
+
+- Name the failure type in every signature. Use a coded error if the failure may be thrown, logged or sent on, and a literal such as `'not-finite'` for a local verdict.
+- Do not declare plain `Error` subclasses as failures. TypeScript cannot tell two of them apart if they have the same shape.
+- To declare a thrown error, recognise it with `Registry.match(cause, ...reasons)` in `Result.attempt` or `AsyncResult.attempt`. Every other error is still thrown.
+- Do not return `{ ok: true } | { ok: false }` unions by hand.
+
+Keep throwing, with `orThrow()` at the edge:
+
+- for bugs and unexpected failures;
+- out of a transaction callback, because a returned failure commits;
+- to a caller that only sees thrown errors, such as `retry()` or `withSpan`;
+- from an RPC handler, which sends errors by throwing.
+
+Results have methods, and coded errors do not survive JSON. Before you send one, copy its fields to a plain object and convert the error with `toErrorObject`.
+
+If you change state before an `await`, reset it with `try/finally` or a `catch` that throws again. An unexpected error skips the code after the `await`, also with an `AsyncResult`.
 
 ---
 
