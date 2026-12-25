@@ -154,7 +154,7 @@ function checkFile({ directives, broken, findings, unusedLines, removed, isCheck
   return problems.sort((a, b) => a.line - b.line)
 }
 
-function judge({ root, files, checked = files, findings, unused, rules = [IGNORED] }) {
+function judge({ root, files, checked = files, findings, unused, rules }) {
   const known = new Set(checked)
   const realRoot = realpathSync(root)
   const removed = new Set()

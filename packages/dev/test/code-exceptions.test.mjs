@@ -32,7 +32,7 @@ const unusedAt = (line, file = 'a.ts') => ({ file, line })
 const unchecked = (line, file = 'a.ts') => ({ file, line, rule: INPUT, message: 'unchecked' })
 const lines = (...parts) => `${parts.join('\n')}\n`
 
-function apply(source, { findings = [], unused = [], rules, path = 'a.ts' } = {}) {
+function apply(source, { findings = [], unused = [], rules = [IGNORED], path = 'a.ts' } = {}) {
   const root = project({ [path]: source })
   return applyExceptions({ root, files: [join(root, path)], findings, unused, rules })
 }
@@ -148,7 +148,7 @@ describe('oxlint comments', () => {
     })
     const files = names.map((name) => join(root, name))
     const { findings } = await runOxlint({ root, files })
-    const judged = applyExceptions({ root, files, findings, unused: [] })
+    const judged = applyExceptions({ root, files, findings, unused: [], rules: [IGNORED] })
     const silent = comments.filter((_, index) => !judged.some(({ file }) => file === names[index]))
     expect(findings.length).toBeGreaterThan(20)
     expect(findings.length).toBeLessThan(comments.length - 20)
@@ -359,7 +359,7 @@ test('passes findings through and adds its own in the order of files and lines',
   })
   const files = ['src/b.ts', 'src/a.ts', 'src/c.ts'].map((path) => join(root, path))
   const findings = [ignored(9, 'src/c.ts'), ignored(1, 'src/b.ts'), ignored(1, 'tsconfig.json')]
-  expect(applyExceptions({ root, files, findings, unused: [] })).toEqual([
+  expect(applyExceptions({ root, files, findings, unused: [], rules: [IGNORED] })).toEqual([
     ...findings,
     exception(2, NAME, 'src/a.ts'),
     exception(3, REASON, 'src/a.ts'),
@@ -374,7 +374,9 @@ test('calls no comment unneeded in a file that was not checked', () => {
   })
   const files = [join(root, 'a.ts'), join(root, 'b.ts')]
   const unused = [unusedAt(4), unusedAt(3, 'b.ts')]
-  expect(applyExceptions({ root, files, checked: [files[1]], findings: [], unused })).toEqual([
+  expect(
+    applyExceptions({ root, files, checked: [files[1]], findings: [], unused, rules: [IGNORED] }),
+  ).toEqual([
     exception(3, ALLOW_FORM),
     exception(1, UNNEEDED, 'b.ts'),
     exception(3, UNNEEDED, 'b.ts'),
@@ -387,7 +389,7 @@ test('names files from a root that is a symbolic link', () => {
   symlinkSync(real, root, 'dir')
   const files = [join(real, 'src/a.ts')]
   const findings = [ignored(2, 'src/a.ts')]
-  expect(applyExceptions({ root, files, findings, unused: [] })).toEqual([])
+  expect(applyExceptions({ root, files, findings, unused: [], rules: [IGNORED] })).toEqual([])
 })
 
 test('applies to what oxlint reports', async () => {
@@ -423,7 +425,7 @@ test('applies to what oxlint reports', async () => {
   const files = [join(root, 'src/a.ts')]
   const { findings, unused } = await runOxlint({ root, files })
   const all = [...findings, ignored(18, 'src/a.ts')]
-  expect(applyExceptions({ root, files, findings: all, unused })).toEqual([
+  expect(applyExceptions({ root, files, findings: all, unused, rules: [IGNORED] })).toEqual([
     { file: 'src/a.ts', line: 19, rule: FLOATING, message: WAIT },
     exception(4, UNNEEDED, 'src/a.ts'),
     exception(6, form(FLOATING), 'src/a.ts'),
@@ -453,7 +455,7 @@ test('matches the lines of oxlint after emoji and Windows line endings', async (
   })
   const files = [join(root, 'src/a.ts')]
   const { findings, unused } = await runOxlint({ root, files })
-  expect(applyExceptions({ root, files, findings, unused })).toEqual([
+  expect(applyExceptions({ root, files, findings, unused, rules: [IGNORED] })).toEqual([
     exception(5, UNNEEDED, 'src/a.ts'),
   ])
 })
@@ -508,7 +510,7 @@ describe('JSX attribute strings', () => {
     const { findings, unused } = await runOxlint({ root, files })
     expect(findings).toEqual([])
     const line = source.split('\n').findIndex((text) => text.includes('-disable')) + 1
-    expect(applyExceptions({ root, files, findings, unused })).toEqual([
+    expect(applyExceptions({ root, files, findings, unused, rules: [IGNORED] })).toEqual([
       exception(line, NAME, 'src/a.tsx'),
     ])
   })

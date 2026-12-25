@@ -105,9 +105,10 @@ function checkProjects({ api, compiler, root, files, checks }) {
   const failures = runs.flatMap((run) => run.failures)
   const checked = new Set([...projects.values()].flat())
   const missed = files.find((file) => !checked.has(file))
-  if (failures.length === 0 && missed && grouped.findings.length === 0) {
+  if (missed && grouped.findings.length === 0) {
     const message = `${missed} is in no project, and the project lookup did not say so`
-    failures.push(...notChecked(checks, message))
+    const finished = checks.filter((_, index) => runs[index].failures.length === 0)
+    failures.push(...notChecked(finished, message))
   }
   return { findings, checked, failures }
 }

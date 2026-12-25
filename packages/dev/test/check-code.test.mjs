@@ -237,8 +237,9 @@ describe('when a part cannot run', () => {
     const lost = `packages/a/src/lost.ts:1 ${NO_PROJECT}`
     const floating = `packages/a/src/b.ts:5 ${FLOATING}`
 
-    function lines(sync) {
+    function lines(sync, args) {
       const { status, stdout, stderr } = run(repo(files), {
+        args,
         cli: installed({ tsrs: fakeCompiler(sync) }),
       })
       expect(status).toBe(1)
@@ -255,6 +256,32 @@ describe('when a part cannot run', () => {
         `packages/z/src/z.ts:4 ${IGNORED}`,
         '5 problems in 4 files',
         expect.stringContaining(`Ignored results were checked, but ${UNCLEAN}`),
+      ])
+    })
+
+    test('before it is closed, with --input: says that both parts were checked', () => {
+      expect(lines(KILL_BEFORE_CLOSE, ['--input'])).toEqual([
+        `packages/a/src/a.ts:4 ${IGNORED}`,
+        `packages/a/src/b.ts:4 ${IGNORED}`,
+        floating,
+        lost,
+        `packages/z/src/z.ts:4 ${IGNORED}`,
+        '5 problems in 4 files',
+        expect.stringContaining(`Ignored results were checked, but ${UNCLEAN}`),
+        expect.stringContaining(`Unchecked input was checked, but ${UNCLEAN}`),
+      ])
+    })
+
+    test('between two files, with --input: says that neither part was checked', () => {
+      expect(lines(KILL_BETWEEN_FILES, ['--input'])).toEqual([
+        `packages/a/src/a.ts:4 ${IGNORED}`,
+        floating,
+        lost,
+        '3 problems in 3 files',
+        `${STOPPED}killed between two files`,
+        expect.stringContaining(
+          'Unchecked input was not checked: the compiler stopped, run this again: ',
+        ),
       ])
     })
 
@@ -318,31 +345,52 @@ describe('when a part cannot run', () => {
     )
   })
 
-  test('fails when a selected file was in no checked project and nothing says so', () => {
-    const root = repo({
-      'packages/a/src/a.ts': code('save()'),
-      'packages/b/src/b.ts': GOOD,
-    })
-    const cli = installed({})
-    const projects = join(dirname(cli), 'code/projects.mjs')
-    renameSync(projects, join(dirname(projects), 'real-projects.mjs'))
-    writeFileSync(
-      projects,
-      `import * as real from './real-projects.mjs'
+  describe('when a selected file was in no checked project and nothing says so', () => {
+    const files = { 'packages/a/src/a.ts': code('save()'), 'packages/b/src/b.ts': GOOD }
+
+    function withoutLastProject(modules = {}) {
+      const cli = installed({})
+      const folder = join(dirname(cli), 'code')
+      renameSync(join(folder, 'projects.mjs'), join(folder, 'real-projects.mjs'))
+      const projects = `import * as real from './real-projects.mjs'
 export function groupByProject(input) {
   const { projects } = real.groupByProject(input)
   projects.delete([...projects.keys()].at(-1))
   return { projects, findings: [] }
 }
-`,
-    )
-    expect(run(root, { cli })).toEqual(
-      failed(
-        `packages/a/src/a.ts:4 ${IGNORED}`,
-        '1 problems in 1 files',
-        `Ignored results were not checked: ${join(root, 'packages/b/src/b.ts')} is in no project, and the project lookup did not say so`,
-      ),
-    )
+`
+      for (const [name, text] of Object.entries({ 'projects.mjs': projects, ...modules })) {
+        writeFileSync(join(folder, name), text)
+      }
+      return cli
+    }
+
+    const missed = (root) =>
+      `${join(root, 'packages/b/src/b.ts')} is in no project, and the project lookup did not say so`
+
+    test('fails for each part', () => {
+      const root = repo(files)
+      const cli = withoutLastProject()
+      const found = [`packages/a/src/a.ts:4 ${IGNORED}`, '1 problems in 1 files']
+      const ignored = `Ignored results were not checked: ${missed(root)}`
+      expect(run(root, { cli })).toEqual(failed(...found, ignored))
+      expect(run(root, { cli, args: ['--input'] })).toEqual(
+        failed(...found, ignored, `Unchecked input was not checked: ${missed(root)}`),
+      )
+    })
+
+    test('says so for the part that did not fail in another way', () => {
+      const root = repo(files)
+      const cli = withoutLastProject({
+        'results.mjs': "export function checkResults() { throw new Error('results broke') }",
+      })
+      expect(run(root, { cli, args: ['--input'] })).toEqual(
+        failed(
+          'Ignored results were not checked: results broke',
+          `Unchecked input was not checked: ${missed(root)}`,
+        ),
+      )
+    })
   })
 
   test('shows files without a project when the result check stops', () => {
@@ -378,7 +426,7 @@ export function groupByProject(input) {
 
 describe('unchecked input', () => {
   const Finding = 'unchecked-input parse(): check it'
-  const findingInput = `export function checkInput({ root }) {
+  const findingInput = `export function checkInput() {
   return [{ file: 'packages/a/src/a.ts', line: 4, rule: 'unchecked-input', message: 'parse(): check it' }]
 }
 `
