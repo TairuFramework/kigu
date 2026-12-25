@@ -50,9 +50,9 @@
     "vitest": "catalog:"
   },
   "devDependencies": {
-    "@sozai/async": "^0.4.7",
-    "@sozai/execution": "^0.2.3",
-    "@sozai/result": "^0.2.2",
+    "@sozai/async": "^0.4.8",
+    "@sozai/execution": "^0.3.0",
+    "@sozai/result": "^0.3.0",
     "oxlint-tsgolint": "7.1.2000"
   },
   "publishConfig": {

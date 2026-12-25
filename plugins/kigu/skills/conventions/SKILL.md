@@ -271,18 +271,18 @@ onClick(async () => { await load() })
 ### Results
 A `Result`, `AsyncResult` or `Execution` carries its failure in the value. `void`, `await` alone and `.catch()` do not handle it.
 
-- **Use it.** Return it, or check it before you read the value. Use `isOK()` or `isError()`, or `ok` in versions with typed failures.
+- **Use it.** Return it, or check it before you read the value. Check `ok`: if it is `false`, `error` holds the failure.
 - **Drop it** only if the failure does not matter, and say so in the code:
   - `save().or(undefined)`, with `await` for an `AsyncResult`.
   - `await execution.recover(() => Result.ok(undefined))` for an `Execution`.
-- These two forms need the versions of `@sozai/result` and `@sozai/execution` with typed failures.
-  In earlier versions, there is no `recover()` and `or()` takes only a value of the same type, such as `await execution.or(0)`.
+- These two forms, and the check of `ok`, need `@sozai/result` and `@sozai/execution` 0.3.0.
+  In earlier versions, use `isOK()` or `isError()`. There is no `recover()` and `or()` takes only a value of the same type, such as `await execution.or(0)`.
 - A `Result` with the failure type `never` may be ignored. An `AsyncResult` or `Execution` must always be awaited or returned, even if it cannot fail: nobody knows when an `AsyncResult` ends, and an `Execution` may not run at all.
 
 ```typescript
 // Correct
 const saved = await saveAsync()
-if (saved.isError()) return saved
+if (!saved.ok) return saved
 
 // Incorrect -- the failure is lost
 await saveAsync()
@@ -308,7 +308,7 @@ The check rejects other forms, missing reasons and comments that are no longer n
 
 Return a failure that the caller should act on, so that its type is visible. Throw everything else.
 
-This section needs the versions of `@sozai/result`, `@sozai/execution` and `@sozai/error` with typed failures.
+This section needs `@sozai/result` 0.3.0, `@sozai/execution` 0.3.0 and `@sozai/error` 0.1.1.
 In a repository with earlier versions, keep throwing.
 
 | Situation | Use |

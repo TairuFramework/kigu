@@ -262,14 +262,14 @@ importers:
         version: 5.1.2(@types/node@26.6.12)(@vitest/ui@5.1.2)(vite@8.0.16(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16))
     devDependencies:
       '@sozai/async':
-        specifier: ^0.4.7
-        version: 0.4.7
+        specifier: ^0.4.8
+        version: 0.4.8
       '@sozai/execution':
-        specifier: ^0.2.3
-        version: 0.2.3
+        specifier: ^0.3.0
+        version: 0.3.0
       '@sozai/result':
-        specifier: ^0.2.2
-        version: 0.2.2
+        specifier: ^0.3.0
+        version: 0.3.0
       oxlint-tsgolint:
         specifier: 7.1.2000
         version: 7.1.2000
@@ -924,14 +924,20 @@ packages:
     resolution: {integrity: sha512-tlqY9xq5ukxTUZBmoOp+m61cqwQD5pHJtFY3Mn8CA8ps6yghLH/Hw8UPdqg4OLmFW3IFlcXnQNmo/dh8HzXYIQ==}
     engines: {node: '>=18'}
 
-  '@sozai/async@0.4.7':
-    resolution: {integrity: sha512-usfkVfesqTkwXhvSq6q79vJuXjdfX3AYU+cpJS+6Mqq8d49tNXxLel1Xu54Uf9YlcwgAug++NlWDl9ex/OGM5g==}
+  '@sozai/async@0.4.8':
+    resolution: {integrity: sha512-yM9Av1JAUBwvo6qLoE0/FJFwdGwdPd30PvovMzjDoMgq5tDVSQhnxvnmmnrdJ3tjoRZxFeoPPBQqookhVL4zMw==}
 
-  '@sozai/execution@0.2.3':
-    resolution: {integrity: sha512-sknU9ABs/gIklF7mmDBzS47n89qaviKMGxnfZPMN/lZqgcF0wJgBJUcW4RKS5KzcCeBL7f88yIia08ZxkeRoqA==}
+  '@sozai/error@0.1.1':
+    resolution: {integrity: sha512-5O4YhBpfBwNoDFE16fXn3Dp56rF/HDCOY3KIsO9vF4S+7khtG+5rhlDuYtnBm5FmVj94JR8WPAu9Eqqik7bbDA==}
 
-  '@sozai/result@0.2.2':
-    resolution: {integrity: sha512-lz6gZMWmKekgFqWQGFw4T901ufJAjbySoOvZ57UJeAb0drm+jUJlaVNqs1Fn5Yeeylkxym2nNcwS3CDHOTObPA==}
+  '@sozai/execution@0.3.0':
+    resolution: {integrity: sha512-WFxARXFnBkZiwokTZtx7Vg+d+Np8IgWk9hqegKq3J6ZOwXwRyznCHQYdRf5Zp77pzdNjJDTfvgWwGb3KaCOvxg==}
+
+  '@sozai/result@0.3.0':
+    resolution: {integrity: sha512-tMExtyIoPzA2RjY9Ye4XB00mIXl5SxcPw9c8grK4x2Q6ZVWWT+n2gHrRHzNVJ3ffQ2BJTM131sQ1ESSi3i6JtA==}
+
+  '@sozai/runtime@0.1.1':
+    resolution: {integrity: sha512-620f3tYGfSzVXdm+TBb4R+AoMdbj6lpvqYZGeIsU4N2HmUD+I9segc0w0ZURS1gZy1mt+dz+x1fPM7kc0cIeVw==}
 
   '@swc/cli@0.8.2':
     resolution: {integrity: sha512-4RAfbHx1oz/9zFutxIjm7famgfQeQ6s3Tc5rIWxXfB+QlA5y5rHKFi8NDCZ5iqZuZkMZTzMAHoWRRlioLO5i7Q==}
@@ -2552,16 +2558,22 @@ snapshots:
 
   '@sindresorhus/merge-streams@4.0.0': {}
 
-  '@sozai/async@0.4.7': {}
+  '@sozai/async@0.4.8': {}
 
-  '@sozai/execution@0.2.3':
-    dependencies:
-      '@sozai/async': 0.4.7
-      '@sozai/result': 0.2.2
+  '@sozai/error@0.1.1': {}
 
-  '@sozai/result@0.2.2':
+  '@sozai/execution@0.3.0':
     dependencies:
-      '@sozai/async': 0.4.7
+      '@sozai/async': 0.4.8
+      '@sozai/error': 0.1.1
+      '@sozai/result': 0.3.0
+      '@sozai/runtime': 0.1.1
+
+  '@sozai/result@0.3.0':
+    dependencies:
+      '@sozai/async': 0.4.8
+
+  '@sozai/runtime@0.1.1': {}
 
   '@swc/cli@0.8.2(@swc/core@1.16.32)':
     dependencies:

@@ -11,12 +11,12 @@ const ALLOW_BUILDS = WORKSPACE.match(/^allowBuilds:\n(?: .*\n)+/m)[0]
 const TIMEOUT = 180_000
 
 const good = `import type { Result } from '@sozai/result'
-declare function save(): Result<number>
-if (save().isError()) throw new Error('not saved')
+declare function save(): Result<number, 'busy'>
+if (!save().ok) throw new Error('not saved')
 `
 const bad = `import type { Result } from '@sozai/result'
 declare function load(): Promise<void>
-declare function save(): Result<number>
+declare function save(): Result<number, 'busy'>
 load()
 save()
 export const a: number = 'a'
@@ -72,10 +72,12 @@ function install(archive, nodeLinker) {
       name: 'a',
       type: 'module',
       scripts,
-      dependencies: { '@sozai/result': '^0.2.2' },
+      dependencies: { '@sozai/result': '^0.3.0' },
+      devDependencies: { '@types/node': '^26.6.12' },
     }),
     'packages/a/tsconfig.json': JSON.stringify({
       extends: '../../node_modules/@kigu/dev/tsconfig.json',
+      compilerOptions: { types: ['node'] },
       include: ['src'],
     }),
     'packages/a/src/a.ts': good,
