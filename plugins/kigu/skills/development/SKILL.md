@@ -39,7 +39,7 @@ Every package has these where applicable:
 | `build:types` | TypeScript declaration generation |
 | `test:types` | Type checking via kigu-types |
 | `test:unit` | Unit tests via Vitest |
-| `check:code` | Promises, switches and results via kigu-check-code (repo root only) |
+| `check:code` | Promises, switches, results and parsed input via kigu-check-code (repo root only) |
 
 Root commands: `pnpm run build`, `pnpm run build:types`, `pnpm run build:js`, `pnpm run lint`,
 `pnpm run check:code`. Run `check:code` after a build, because outdated types hide problems.

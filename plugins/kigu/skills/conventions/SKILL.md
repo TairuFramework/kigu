@@ -24,6 +24,7 @@ Canonical coding conventions for every TairuFramework stack repo. Single source 
 | Function bodies | `{}` when multi-line | multi-line implicit-return arrow |
 | Comments | tool directives only | code comments |
 | Expected failures | `Result<V, E>` from `@sozai/result` | hand-written `{ ok: false }` unions, `catch` with class checks for our own errors |
+| Parsed input | `readJSON({ text, check })`, `checkInput(value, check)` or a guard | `JSON.parse(text) as State` |
 | Placeholder values | real value, optional field, or throw | `{ id: '' }` to satisfy typecheck |
 | Scope of change | only what the request requires | drive-by refactors and "improvements" |
 | Build/tooling config | leave untouched unless the request is about it | "fixing" package.json scripts, lint config, `.npmrc` |
@@ -240,7 +241,7 @@ Never mark an error rebuilt from a peer as public.
 
 ## 1.2. Promises and results
 
-`kigu-check-code` fails on unhandled promises, incomplete switches and ignored results.
+`kigu-check-code` fails on unhandled promises, incomplete switches, ignored results and unchecked input.
 Handle the failure first. Write an exception only when the code is right and the check is wrong.
 WARNING -- never add `void` or an empty `catch` only to silence the check. The failure stays and nobody sees it.
 
@@ -345,6 +346,64 @@ Coded errors do not survive JSON. Before you send or store a result, convert its
 WARNING -- check `isPublicError(error)` before you send one to a peer. `toErrorObject` does not check, and the message and data can be private.
 
 If you change state before an `await`, reset it with `try/finally` or a `catch` that throws again. An unexpected error skips the code after the `await`, also with an `AsyncResult`.
+
+---
+
+## 1.4. Input
+
+Data from outside the program is `unknown` until something has checked it: JSON text, HTTP bodies, stored rows, decoded tokens and messages.
+`kigu-check-code` reports parsed input that gets a type without a check. This section needs `@sozai/json` 0.4.2 and `@sozai/schema` 0.1.11.
+
+- `readJSON({ text, check })` parses the text and checks the value.
+- `checkInput(value, check)` checks a value that is already parsed.
+
+`check` is a type guard or a validator from `@sozai/schema`. Both functions return a `Result`, and the error never contains the value.
+At an edge that throws, use `.orThrow()`. Do not use `asType` or `assertType` for input, because their error holds the whole value.
+Build a validator at module level with `createLazyValidator`, never for each message.
+
+```typescript
+// Correct
+const state = readJSON({ text, check: isState })
+if (!state.ok) return state
+
+// Correct
+const value: unknown = JSON.parse(text)
+if (isState(value)) start(value)
+
+// Incorrect
+const state = JSON.parse(text) as State
+```
+
+### When input is wrong
+
+| From | Then |
+|---|---|
+| Another device or a hub | Refuse the smallest part that stands alone, and apply its valid neighbours. Never retry the same bytes |
+| A web service, reading | Fail with the service's own error for a bad response. No automatic retry |
+| A web service, writing | The write may have happened: category `outcomeUnknown` |
+| Our storage, needed | Throw at the edge. Do not treat it as absent, overwrite it or delete it |
+| Our storage, cache | Treat it as absent and fetch it again |
+| Permission and approval records | Refuse access |
+| A file, setting or command argument | Tell the user which file and field are wrong |
+
+- Check every field that the code reads. Accept and keep unknown extra fields.
+- Check signed data too, after its signature. A signature proves who wrote it, not that it has the right shape.
+- Where callers decide by error type, turn `INVALID_INPUT` into the refusal that they already know. An unknown error is often tried again.
+
+### Exceptions to the input check
+Write the comment on the line before the code:
+
+```typescript
+// kigu-allow unchecked-input: <reason>
+```
+
+It holds if the same function wrote the text, or if a published signature must stay. "Trusted source" is not a reason.
+
+### What the check cannot see
+- Data that does not come from a call it knows: a database row, `event.data`, a parser from another library. The README of `@kigu/dev` lists the calls.
+- A guard or schema that claims more than it tests.
+- A value that goes through another function, a field or a second variable before it is cast.
+- A date in a direct copy: `JSON.parse(JSON.stringify(state))` turns it into text, but its type stays.
 
 ---
 

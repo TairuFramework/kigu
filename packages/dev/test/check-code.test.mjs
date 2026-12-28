@@ -8,7 +8,7 @@ import { project, temporaryFolder } from './project.mjs'
 
 const PACKAGE = resolve(import.meta.dirname, '..')
 const CLI = join(PACKAGE, 'check-code.mjs')
-const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>] [--input]\n'
+const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>]\n'
 const FLOATING =
   'typescript/no-floating-promises wait for it with await, handle the error, or use void if the function handles its own errors'
 const IGNORED = 'ignored-result save(): use the result, or drop it with or() or recover()'
@@ -16,6 +16,7 @@ const NO_PROJECT = 'no-project not part of a TypeScript project, add it to a tsc
 const UNNEEDED = 'exception no longer needed, remove it'
 const ALLOW_INPUT = '// kigu-allow unchecked-input: written by this function'
 const FINDING = 'unchecked-input parse(): check it'
+const INPUT_STOPPED = 'Unchecked input was not checked: the compiler stopped, run this again: '
 const THROWING = "export function checkInput() { throw new Error('input broke') }"
 const BUILD_HINT =
   'Type errors hide other problems. If they come from an outdated build, build the packages and run this again.'
@@ -224,6 +225,7 @@ describe('when a part cannot run', () => {
         `packages/a/src/a.ts:7 ${FLOATING}`,
         '2 problems in 1 files',
         'Ignored results were not checked: no compiler here',
+        'Unchecked input was not checked: no compiler here',
       ),
     )
   })
@@ -239,9 +241,8 @@ describe('when a part cannot run', () => {
     const lost = `packages/a/src/lost.ts:1 ${NO_PROJECT}`
     const floating = `packages/a/src/b.ts:5 ${FLOATING}`
 
-    function lines(sync, args) {
+    function lines(sync) {
       const { status, stdout, stderr } = run(repo(files), {
-        args,
         cli: installed({ tsrs: fakeCompiler(sync) }),
       })
       expect(status).toBe(1)
@@ -249,20 +250,8 @@ describe('when a part cannot run', () => {
       return stderr.trimEnd().split('\n')
     }
 
-    test('before it is closed: keeps every finding', () => {
+    test('before it is closed: keeps every finding and says that both parts were checked', () => {
       expect(lines(KILL_BEFORE_CLOSE)).toEqual([
-        `packages/a/src/a.ts:4 ${IGNORED}`,
-        `packages/a/src/b.ts:4 ${IGNORED}`,
-        floating,
-        lost,
-        `packages/z/src/z.ts:4 ${IGNORED}`,
-        '5 problems in 4 files',
-        expect.stringContaining(`Ignored results were checked, but ${UNCLEAN}`),
-      ])
-    })
-
-    test('before it is closed, with --input: says that both parts were checked', () => {
-      expect(lines(KILL_BEFORE_CLOSE, ['--input'])).toEqual([
         `packages/a/src/a.ts:4 ${IGNORED}`,
         `packages/a/src/b.ts:4 ${IGNORED}`,
         floating,
@@ -274,26 +263,14 @@ describe('when a part cannot run', () => {
       ])
     })
 
-    test('between two files, with --input: says that neither part was checked', () => {
-      expect(lines(KILL_BETWEEN_FILES, ['--input'])).toEqual([
-        `packages/a/src/a.ts:4 ${IGNORED}`,
-        floating,
-        lost,
-        '3 problems in 3 files',
-        `${STOPPED}killed between two files`,
-        expect.stringContaining(
-          'Unchecked input was not checked: the compiler stopped, run this again: ',
-        ),
-      ])
-    })
-
-    test('between two files: keeps what was found and the first error', () => {
+    test('between two files: keeps what was found and says that neither part was checked', () => {
       expect(lines(KILL_BETWEEN_FILES)).toEqual([
         `packages/a/src/a.ts:4 ${IGNORED}`,
         floating,
         lost,
         '3 problems in 3 files',
         `${STOPPED}killed between two files`,
+        expect.stringContaining(INPUT_STOPPED),
       ])
     })
 
@@ -303,6 +280,7 @@ describe('when a part cannot run', () => {
         lost,
         '2 problems in 2 files',
         expect.stringContaining(STOPPED),
+        expect.stringContaining(INPUT_STOPPED),
       ])
     })
 
@@ -311,6 +289,7 @@ describe('when a part cannot run', () => {
         floating,
         '1 problems in 1 files',
         expect.stringContaining(STOPPED),
+        expect.stringContaining(INPUT_STOPPED),
       ])
     })
   })
@@ -375,8 +354,7 @@ export function groupByProject(input) {
       const cli = withoutLastProject()
       const found = [`packages/a/src/a.ts:4 ${IGNORED}`, '1 problems in 1 files']
       const ignored = `Ignored results were not checked: ${missed(root)}`
-      expect(run(root, { cli })).toEqual(failed(...found, ignored))
-      expect(run(root, { cli, args: ['--input'] })).toEqual(
+      expect(run(root, { cli })).toEqual(
         failed(...found, ignored, `Unchecked input was not checked: ${missed(root)}`),
       )
     })
@@ -386,7 +364,7 @@ export function groupByProject(input) {
       const cli = withoutLastProject({
         'results.mjs': "export function checkResults() { throw new Error('results broke') }",
       })
-      expect(run(root, { cli, args: ['--input'] })).toEqual(
+      expect(run(root, { cli })).toEqual(
         failed(
           'Ignored results were not checked: results broke',
           `Unchecked input was not checked: ${missed(root)}`,
@@ -440,9 +418,11 @@ describe('unchecked input', () => {
     return cli
   }
 
-  test('--input is accepted', () => {
-    const root = repo({ 'packages/a/src/a.ts': GOOD })
-    expect(run(root, { args: ['--input'] })).toEqual(passed(1))
+  test('--input is accepted and changes nothing', () => {
+    const root = repo({ 'packages/a/src/a.ts': code("export const a: string = JSON.parse('1')") })
+    const checked = run(root)
+    expect(checked.stderr).toContain('packages/a/src/a.ts:4 unchecked-input ')
+    expect(run(root, { args: ['--input'] })).toEqual(checked)
   })
 
   test('reports parsed input, and accepts an exception', () => {
@@ -453,7 +433,7 @@ describe('unchecked input', () => {
         "export const b: string = JSON.parse('2')",
       ),
     })
-    expect(run(root, { args: ['--input'] })).toEqual(
+    expect(run(root)).toEqual(
       failed(
         "packages/a/src/a.ts:4 unchecked-input JSON.parse('1'): check it with readJSON(), checkInput() or a guard before you use it",
         '1 problems in 1 files',
@@ -461,34 +441,24 @@ describe('unchecked input', () => {
     )
   })
 
-  test('is checked only with --input', () => {
-    const root = repo({ 'packages/a/src/a.ts': code('await load()') })
-    const cli = withModules({ 'input.mjs': findingInput })
-    expect(run(root, { cli })).toEqual(passed(1))
-    expect(run(root, { cli, args: ['--input'] })).toEqual(
-      failed(`packages/a/src/a.ts:4 ${FINDING}`, '1 problems in 1 files'),
-    )
-  })
-
-  test('accepts an exception, and calls it unneeded only with --input', () => {
+  test('accepts an exception, and says when it is no longer needed', () => {
     const covered = repo({ 'packages/a/src/a.ts': code(ALLOW_INPUT, 'await load()') })
     const unneeded = repo({
       'packages/a/src/a.ts': code('await load()', ALLOW_INPUT, 'await load()'),
     })
-    expect(run(unneeded)).toEqual(passed(1))
-    expect(run(unneeded, { args: ['--input'] })).toEqual(
+    expect(run(unneeded)).toEqual(
       failed(`packages/a/src/a.ts:5 ${UNNEEDED}`, '1 problems in 1 files'),
     )
     const cli = withModules({
       'input.mjs': findingInput.replace('line: 4', 'line: 5'),
     })
-    expect(run(covered, { cli, args: ['--input'] })).toEqual(passed(1))
+    expect(run(covered, { cli })).toEqual(passed(1))
   })
 
   test('a failure keeps the ignored results and calls no comment unneeded', () => {
     const root = repo({ 'packages/a/src/a.ts': code('save()', ALLOW_INPUT, 'await load()') })
     const cli = withModules({ 'input.mjs': THROWING })
-    expect(run(root, { cli, args: ['--input'] })).toEqual(
+    expect(run(root, { cli })).toEqual(
       failed(
         `packages/a/src/a.ts:4 ${IGNORED}`,
         '1 problems in 1 files',
@@ -503,7 +473,7 @@ describe('unchecked input', () => {
       'input.mjs': findingInput,
       'results.mjs': "export function checkResults() { throw new Error('results broke') }",
     })
-    expect(run(root, { cli, args: ['--input'] })).toEqual(
+    expect(run(root, { cli })).toEqual(
       failed(
         `packages/a/src/a.ts:4 ${FINDING}`,
         '1 problems in 1 files',
@@ -515,7 +485,7 @@ describe('unchecked input', () => {
   test('says that neither was checked when the compiler does not start', () => {
     const root = repo({ 'packages/a/src/a.ts': GOOD })
     const tsrs = fakeCompiler(NO_COMPILER)
-    expect(run(root, { cli: installed({ tsrs }), args: ['--input'] })).toEqual(
+    expect(run(root, { cli: installed({ tsrs }) })).toEqual(
       failed(
         'Ignored results were not checked: no compiler here',
         'Unchecked input was not checked: no compiler here',

@@ -373,10 +373,12 @@ declare const typed: { json(): Promise<State>; other: { json(id: number): any } 
         'use(Array.isArray(response.json()))',
         'use(Array.isArray(JSON.parse(text).list))',
         'use(Array.isArray(parse<State>(text)))',
+        'use(box.holds(JSON.parse(text)))',
       ]
       const start = `${prelude}declare function isAnyState(value: any): value is State
 declare function takesTwo(value: any, other: any): value is State
 declare function isKind(value: State | { name: string }): value is State
+declare const box: { holds(value: any): this is { state: State } }
 `
       expect(reported([...accepted, ...statements], { start })).toEqual(statements)
     })

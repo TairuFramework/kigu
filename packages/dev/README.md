@@ -66,13 +66,13 @@ run `KIGU_COMPILER=typescript kigu-types --noEmit`. The variable does not work f
 `kigu-check-code` finds failures that code ignores and that the compiler accepts.
 
 ```
-kigu-check-code [paths...] [--also <dir>]... [--root <dir>] [--input]
+kigu-check-code [paths...] [--also <dir>]... [--root <dir>]
 ```
 
 Without paths, it checks `packages/*/src` and `apps/*/src`. Paths replace these folders, and
 `--also` adds to them. Both accept folders, files and globs relative to the root.
-`--root` defaults to the current directory. `--input` also reports parsed input that is used without
-a check, see [Unchecked input](#unchecked-input). Only `.ts`, `.tsx`, `.mts` and `.cts` files are checked, so
+`--root` defaults to the current directory. The old option `--input` is still accepted and changes
+nothing. Only `.ts`, `.tsx`, `.mts` and `.cts` files are checked, so
 JavaScript is not, even with `allowJs`. Tests (`*.test.*`), stories (`*.stories.*`),
 declaration files and generated files (`*.gen.ts`, `*.gen.tsx`, `__generated__`) are left out.
 
@@ -90,7 +90,7 @@ Each finding is one line with the file, line, rule and what to do. Any finding f
 | `typescript/no-misused-promises` | An `async` function where the caller does not wait: `onClick={async () => …}` | Handle the errors in the function, then pass `() => void load()` |
 | `typescript/switch-exhaustiveness-check` | A `switch` without all cases and without a `default` | Add the missing cases |
 | `ignored-result` | A dropped `Result`, `AsyncResult` or `Execution`: `save()`, `await saveAsync()`, `void execution`, `onClick={save}` | Return it, check it, or drop it with `or()` or `recover()` |
-| `unchecked-input`, only with `--input` | Parsed input that gets a type without a check: `JSON.parse(text) as State` | Check it with `readJSON()`, `checkInput()` or a guard |
+| `unchecked-input` | Parsed input that gets a type without a check: `JSON.parse(text) as State` | Check it with `readJSON()`, `checkInput()` or a guard, see [Unchecked input](#unchecked-input) |
 | `type-error` | A type error in a checked file, because the other rules find nothing without types | Build the packages, then fix what is left |
 | `no-project`, `typescript/tsconfig-error` | A file outside every TypeScript project, a `tsconfig.json` with an error or `noCheck`, or a `jsconfig.json` nearer to the file than the `tsconfig.json` | Fix the `tsconfig.json`, or remove the `jsconfig.json` |
 | `exception` | An exception comment that is wrong or no longer needed | Do what the message says |
@@ -106,7 +106,7 @@ An oxlint configuration or ignore file in the repo changes nothing.
 
 ### Unchecked input
 
-Data from outside the program is `unknown` until something has checked it. With `--input`, the value that
+Data from outside the program is `unknown` until something has checked it. The value that
 these calls decode must go into `unknown`. The rule needs `strictNullChecks`, which `strict` turns on:
 
 - `JSON.parse`, and `json()` without arguments if it returns `any` or `unknown`, or if the caller chooses its type
@@ -114,7 +114,8 @@ these calls decode must go into `unknown`. The rule needs `strictNullChecks`, wh
 - `fromJSONLines` of `@sozai/stream` without `decode`. The stream keeps its type, with `unknown` lines
 - `decodeMessage` of `@enkaku/transport`, and its `parseMessage` without a decoder
 - `decodeSignedToken` and `verifyToken` of `@kokuin/token`. The token keeps its type, with an unknown payload. It must
-  not go into `any` or get a payload type. `verifyToken` may keep the payload type of a token that is already a typed object
+  not go into `any` or get a payload type, unless all fields of that type are `unknown`: `{ id?: unknown }` claims nothing.
+  `verifyToken` may keep the payload type of a token that is already a typed object
 - `decodeJSON` of `@kubun/db-adapter` and `decodeJSONColumn` of `@kubun/store-connector`
 
 ```ts
@@ -125,7 +126,8 @@ if (isState(value)) start(value)
 A type argument other than `unknown`, a typed or `any` destination, destructuring and a cast are reported.
 `as unknown` is accepted, but the value must not go into `any` after it. A library parameter of type `any` counts too,
 such as `console.log(await response.json())`: put the value into an `unknown` variable first. A guard may take it as
-`any`: `Array.isArray(JSON.parse(text))`. A result that nobody uses is accepted.
+`any`: `Array.isArray(JSON.parse(text))`. A method that returns `this is State` does not check its argument, so it is
+no guard for it. A result that nobody uses is accepted.
 An assignment that is used as a value counts twice: `return (this.#state ??= JSON.parse(text))` needs an `unknown` field
 and an `unknown` return type. An `unknown` that comes only from `satisfies` does not count, because the value stays `any`.
 A variable that holds the result must not be cast before a guard has narrowed it. Ruling out `null` or testing
@@ -146,8 +148,7 @@ Fix the code first. If it is right as it is, write a comment on the line before,
 The `oxlint-disable-next-line` form works for the three `typescript/` rules that check promises and
 switches, with one rule in each comment. It covers every finding of that rule on the next line.
 The `kigu-allow` form covers every finding of the named rule that starts on the next line.
-If one line needs both forms, write `kigu-allow` first. A comment for `unchecked-input` is accepted
-without `--input` too. It holds if the same function wrote the text, or if a published signature must stay.
+If one line needs both forms, write `kigu-allow` first. An exception for `unchecked-input` holds if the same function wrote the text, or if a published signature must stay.
 "Trusted source" is not a reason.
 
 These fail: a missing reason or one without a letter or digit, a comment that is no longer needed, any other form for these rules
