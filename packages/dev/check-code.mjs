@@ -13,21 +13,23 @@ import { selectFiles } from './code/select.mjs'
 import { isRunning, shareSnapshots } from './code/snapshots.mjs'
 import { loadCompiler } from './toolchain.mjs'
 
-const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>] [--input]'
+const USAGE = 'usage: kigu-check-code [paths...] [--also <dir>]... [--root <dir>]'
 const BUILD_HINT =
   'Type errors hide other problems. If they come from an outdated build, build the packages and run this again.'
-const IGNORED_RESULTS = {
-  rule: 'ignored-result',
-  run: checkResults,
-  checked: 'Ignored results were checked',
-  unchecked: 'Ignored results were not checked',
-}
-const UNCHECKED_INPUT = {
-  rule: 'unchecked-input',
-  run: checkInput,
-  checked: 'Unchecked input was checked',
-  unchecked: 'Unchecked input was not checked',
-}
+const CHECKS = [
+  {
+    rule: 'ignored-result',
+    run: checkResults,
+    checked: 'Ignored results were checked',
+    unchecked: 'Ignored results were not checked',
+  },
+  {
+    rule: 'unchecked-input',
+    run: checkInput,
+    checked: 'Unchecked input was checked',
+    unchecked: 'Unchecked input was not checked',
+  },
+]
 
 function readArguments() {
   const { positionals, values } = parseArgs({
@@ -42,11 +44,7 @@ function readArguments() {
   if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`--root ${root} is not a folder`)
   }
-  return {
-    root,
-    files: selectFiles({ root, paths: positionals, also: values.also }),
-    checks: values.input ? [IGNORED_RESULTS, UNCHECKED_INPUT] : [IGNORED_RESULTS],
-  }
+  return { root, files: selectFiles({ root, paths: positionals, also: values.also }) }
 }
 
 async function lint({ root, files }) {
@@ -61,7 +59,7 @@ async function lint({ root, files }) {
   }
 }
 
-function notChecked(checks, message) {
+function notChecked(message, checks = CHECKS) {
   return checks.map(({ unchecked }) => `${unchecked}: ${message}`)
 }
 
@@ -83,52 +81,52 @@ function runCheck({ check, api, compiler, root, projects }) {
   } catch (error) {
     return {
       findings: error.findings ?? [],
-      failures: notChecked([check], failureMessage(api, error)),
+      failures: notChecked(failureMessage(api, error), [check]),
     }
   }
 }
 
-function checkProjects({ api, compiler, root, files, checks }) {
+function checkProjects({ api, compiler, root, files }) {
   let grouped
   try {
     grouped = groupByProject({ api, root, files })
   } catch (error) {
     return {
       findings: error.findings ?? [],
-      failures: notChecked(checks, failureMessage(api, error)),
+      failures: notChecked(failureMessage(api, error)),
     }
   }
 
   const { projects } = grouped
-  const runs = checks.map((check) => runCheck({ check, api, compiler, root, projects }))
+  const runs = CHECKS.map((check) => runCheck({ check, api, compiler, root, projects }))
   const findings = [...grouped.findings, ...runs.flatMap((run) => run.findings)]
   const failures = runs.flatMap((run) => run.failures)
   const checked = new Set([...projects.values()].flat())
   const missed = files.find((file) => !checked.has(file))
   if (missed && grouped.findings.length === 0) {
     const message = `${missed} is in no project, and the project lookup did not say so`
-    const finished = checks.filter((_, index) => runs[index].failures.length === 0)
-    failures.push(...notChecked(finished, message))
+    const finished = CHECKS.filter((_, index) => runs[index].failures.length === 0)
+    failures.push(...notChecked(message, finished))
   }
   return { findings, checked, failures }
 }
 
-async function checkWithCompiler({ root, files, checks }) {
+async function checkWithCompiler({ root, files }) {
   let api
   let compiler
   try {
     compiler = await loadCompiler()
     api = new compiler.API()
   } catch (error) {
-    return { findings: [], failures: notChecked(checks, error.message) }
+    return { findings: [], failures: notChecked(error.message) }
   }
 
-  const results = checkProjects({ api: shareSnapshots(api), compiler, root, files, checks })
+  const results = checkProjects({ api: shareSnapshots(api), compiler, root, files })
   try {
     api.close()
   } catch (error) {
     if (results.failures.length > 0) return results
-    return { ...results, failures: checks.map(({ checked }) => uncleanFailure(checked, error)) }
+    return { ...results, failures: CHECKS.map(({ checked }) => uncleanFailure(checked, error)) }
   }
   return results
 }
@@ -163,7 +161,7 @@ function printFindings(findings) {
   if (findings.some(({ rule }) => rule === TYPE_ERROR)) console.error(BUILD_HINT)
 }
 
-async function check({ root, files, checks }) {
+async function check({ root, files }) {
   if (files.length === 0) {
     console.error(`no source files found under ${root}`)
     return 1
@@ -171,7 +169,7 @@ async function check({ root, files, checks }) {
 
   const [linted, results] = await Promise.all([
     lint({ root, files }),
-    checkWithCompiler({ root, files, checks }),
+    checkWithCompiler({ root, files }),
   ])
   const { findings, failure } = withExceptions({
     root,
@@ -179,7 +177,7 @@ async function check({ root, files, checks }) {
     checked: filesWithKnownNeed({ linted, results }),
     findings: [...linted.findings, ...results.findings],
     unused: linted.unused,
-    rules: checks.map(({ rule }) => rule),
+    rules: CHECKS.map(({ rule }) => rule),
   })
   const failures = [linted.failure, ...results.failures, failure].filter(Boolean)
   if (findings.length > 0) printFindings(findings)

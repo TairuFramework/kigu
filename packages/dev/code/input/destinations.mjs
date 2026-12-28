@@ -136,7 +136,8 @@ export function createDestinationRules({ checker, syntax, ts, types }) {
     const { parent } = node
     if (!ts.isCallExpression(parent)) return false
     const predicate = checker.getTypePredicateOfSignature(checker.getResolvedSignature(parent))
-    return predicate !== undefined && parent.arguments[predicate.parameterIndex] === node
+    if (predicate?.parameterName === undefined) return false
+    return parent.arguments[predicate.parameterIndex] === node
   }
 
   const isDropped = ({ node, isPromise }) =>
