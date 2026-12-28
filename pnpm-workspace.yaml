@@ -7,6 +7,7 @@ allowBuilds:
 
 catalog:
   '@biomejs/biome': ^2.6.12
+  '@sozai/async': ^0.4.9
   '@swc/cli': ^0.8.2
   '@swc/core': ^1.16.32
   '@types/node': ^26.6.12
