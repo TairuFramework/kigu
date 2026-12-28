@@ -358,7 +358,7 @@ Data from outside the program is `unknown` until something has checked it: JSON 
 - `checkInput(value, check)` checks a value that is already parsed.
 
 `check` is a type guard or a validator from `@sozai/schema`. Both functions return a `Result`, and the error never contains the value.
-At an edge that throws, use `.orThrow()`. Do not use `asType` for input, because its error holds the whole value.
+At an edge that throws, use `.orThrow()`. Do not use `asType` or `assertType` for input, because their error holds the whole value.
 Build a validator at module level with `createLazyValidator`, never for each message.
 
 ```typescript
@@ -400,6 +400,7 @@ Write the comment on the line before the code:
 It holds if the same function wrote the text, or if a published signature must stay. "Trusted source" is not a reason.
 
 ### What the check cannot see
+- Data that does not come from a call it knows: a database row, `event.data`, a parser from another library. The README of `@kigu/dev` lists the calls.
 - A guard or schema that claims more than it tests.
 - A value that goes through another function, a field or a second variable before it is cast.
 - A date in a direct copy: `JSON.parse(JSON.stringify(state))` turns it into text, but its type stays.
