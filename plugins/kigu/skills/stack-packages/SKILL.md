@@ -9,8 +9,8 @@ First-party packages to prefer over third-party alternatives when building featu
 stack project. They are maintained as part of the stack and provide consistent patterns
 across all repos.
 
-> **Scopes:** these packages live across the split stack -- core in `@sozai`, identity/keys in
-> `@kokuin`, RPC in `@enkaku`, MLS/hub in `@kumiai`. The scopes below reflect the current
+> **Scopes:** these packages live across the split stack -- core in `@sozai`, databases in `@hozon`,
+> local tools in `@tejika`, HTTP server plugins in `@teikyo`, identity/keys in `@kokuin`, RPC in `@enkaku`, MLS/hub in `@kumiai`. The scopes below reflect the current
 > layout. `stack.json` and the `kigu:stack-map` skill are the authoritative source for scopes and
 > cross-repo dependencies.
 
@@ -22,6 +22,16 @@ across all repos.
 |------------|-----|---------|
 | Zod | `@sozai/schema` | JSON Schema validation |
 | EventEmitter / mitt | `@sozai/event` | Event emitting |
+| `globalThis`, `crypto.randomUUID()`, bare `fetch`, `Date.now()` | `@sozai/runtime` | Platform functions that callers can replace |
+| `setTimeout`, `setInterval`, p-queue, cron helpers | `@sozai/scheduler` | Timers, background jobs, limits and shutdown |
+| Plain `Error` subclasses | `@sozai/error` | Errors with a category and a reason |
+| `JSON.parse(text) as State` | `@sozai/json` | Checked input and canonical JSON |
+| p-retry, p-limit, async-mutex, hand-written helpers | `@sozai/async` | Retries, backoff, mutex, token bucket, deferred promises |
+| Flags such as `isRunning` and `isClosed` side by side | `@sozai/state` | State machine or store with one way to observe changes |
+| axios / ky | `@sozai/http-client` | Outbound HTTP with an origin policy, retries and rate limits |
+| proper-lockfile | `@sozai/lock` | Mutex across processes, based on files |
+| lru-cache | `@sozai/cache` | Bounded LRU cache |
+| Custom database setup, Kysely wiring, migrations | `@hozon/db` + an adapter | Database registry, migrations and transactions |
 | Custom WebStream wrappers | `@sozai/stream` | WebStreams utilities |
 | jsonwebtoken / jose | `@kokuin/token` | Identity types, JWT signing/verification, JWE encryption |
 | Custom RPC | `@enkaku/protocol` + `@enkaku/client` + `@enkaku/server` | RPC framework |
@@ -62,6 +72,17 @@ type Test = FromSchema<typeof schema> // { test: boolean }
 const result = validator({ test: true }) // { value: { test: true } } or ValidationError
 ```
 
+For a validator at module level, use `createLazyValidator`. It compiles on the first call and stops at the first broken rule.
+To check input from outside, pass the validator to `readJSON` or `checkInput` from `@sozai/json`.
+
+```typescript
+import { readJSON } from '@sozai/json'
+import { createLazyValidator } from '@sozai/schema'
+
+const validateTest = createLazyValidator(schema)
+const read = readJSON({ text, check: validateTest })
+```
+
 ### `@sozai/event` -- Event Emitting
 
 Zero-dependency, type-safe event emitter.
@@ -71,6 +92,7 @@ Zero-dependency, type-safe event emitter.
 - Listener filtering and AbortSignal support for automatic cleanup
 - Bridge to WebStreams via `readable()` and `writable()` methods
 - Parallel listener execution with error aggregation (`AggregateError` for multiple failures)
+- `EventsSource` can only listen and `EventsSink` can only emit. Expose the source, not the emitter
 
 **When to use:** Any component that needs to emit typed events to subscribers. Prefer this over Node.js EventEmitter for browser compatibility and type safety.
 
@@ -189,6 +211,45 @@ Provides OpenTelemetry tracing, context propagation, and log bridging for stack 
 
 **When to use:** the `kigu:conventions` skill says when to return a failure and when to throw.
 
+### `@sozai/error` -- Coded Errors
+
+- `defineErrors` declares the reasons of a repo in `error-registry.ts`, each with a category
+- `Registry.create` makes an error. `Registry.match` recognises one and gives it its type
+- `RegistryError<typeof Registry, 'REASON'>` names a failure in a signature
+
+**When to use:** every error that a caller, a log or a peer can see. The `kigu:conventions` skill has the categories and the rules.
+
+### `@sozai/runtime` and `@sozai/scheduler` -- Platform Access and Scheduled Work
+
+- `Runtime` holds `fetch`, random values, the clock and a shared scheduler, so that a host or a test can replace them
+- `getScheduler(runtime).scope(name)` gives a module its own part of the shared scheduler. Disposing the scope stops its timers
+- `after`, `every`, `alarm`, `sleep` and `deadline` replace raw timers
+- `job` runs work on request, never twice at the same time, and tries again after a failure
+- Lanes limit how much work runs at once. Conditions such as `online` hold work back
+- `createTestClock()` lets a test move time forward
+
+**When to use:** any timer or background work in a package. The `kigu:conventions` skill says which piece repeats an attempt.
+
+### `@sozai/json` -- Checked Input and Canonical JSON
+
+- `readJSON({ text, check })` and `checkInput(value, check)` return a `Result`, and their error never holds the value
+- `parse` limits the depth, and `canonicalize` gives a stable text to sign or hash
+
+**When to use:** all data from outside the program. To sign or hash a value, use the canonical form.
+
+### `@sozai/async` -- Async Helpers
+
+- `retry`, `getBackoffDelay` and `raceAttempt` for attempts, delays and time limits
+- `defer`, `lazy`, `sleep`, `raceSignal` and `Disposer`
+- `createMutex` for one at a time, `createTokenBucket` for a rate limit, `maybeYield` for long loops
+
+### `@sozai/state` -- State of Long-Lived Objects
+
+- `createMachine` allows only the declared transitions between states
+- A store holds one value, and tells listeners about its changes
+
+**When to use:** an object that lives long and has several states. Do not use it for a value that one function owns.
+
 ---
 
 ## Additional Packages
@@ -197,7 +258,9 @@ These packages are less commonly needed but available when relevant:
 
 | Package | Purpose |
 |---------|---------|
-| `@sozai/async` | Async utilities: Disposer, defer, interruptions, lazy loading |
+| `@sozai/http-server`, `@sozai/http-util` | HTTP server with plugins (Node.js only), and HTTP helpers for every platform |
+| `@sozai/hlc` | Hybrid logical clock with sortable timestamps |
+| `@sozai/bytes` | Helpers for byte arrays |
 | `@sozai/patch` | JSON Patch operations (RFC 6902) |
 | `@kokuin/capability` | Capability delegation chains, revocation backend and checker |
 | `@sozai/flow` | Flow control and generator utilities |
@@ -206,6 +269,31 @@ These packages are less commonly needed but available when relevant:
 | `@enkaku/standalone` | In-process client + server without a transport layer |
 | `@enkaku/react` | React hooks for the RPC client |
 | `@enkaku/electron` | RPC over Electron IPC (main/preload/renderer) |
+
+### Database (Hozon)
+
+| Package | Purpose |
+|---------|---------|
+| `@hozon/db` | Database registry, migrations and transactions |
+| `@hozon/node-sqlite`, `@hozon/expo`, `@hozon/sqlocal`, `@hozon/native`, `@hozon/postgres` | Adapters for Node.js, Expo, the browser, the native engine and PostgreSQL |
+| `@hozon/blob`, `@hozon/store-blob` | Content-addressed blobs and their stored metadata |
+| `@hozon/store-log`, `@hozon/store-telemetry` | Stored logs and spans |
+
+### Command-Line Tools and Local Daemons (Tejika)
+
+These packages need Node.js. Do not import them in code that also runs in React Native or a browser.
+
+| Package | Purpose |
+|---------|---------|
+| `@tejika/cli`, `@tejika/ui` | Commands and terminal interfaces |
+| `@tejika/env`, `@tejika/db`, `@tejika/log` | Local paths, databases and log files |
+| `@tejika/process`, `@tejika/server` | Daemon lifecycle and a local HTTP server |
+| `@tejika/test` | Integration tests for tools and daemons |
+
+### Production HTTP Servers (Teikyo)
+
+Plugins for `@sozai/http-server`: `@teikyo/enkaku` (RPC), `@teikyo/hozon` (database), `@teikyo/blob`, `@teikyo/access`,
+`@teikyo/oauth`, `@teikyo/oauth-broker`, `@teikyo/principal`, `@teikyo/rate-limit`, `@teikyo/metering` and `@teikyo/observability`.
 
 ### Transport Implementations
 

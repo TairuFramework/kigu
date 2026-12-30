@@ -24,6 +24,11 @@ Canonical coding conventions for every TairuFramework stack repo. Single source 
 | Function bodies | `{}` when multi-line | multi-line implicit-return arrow |
 | Comments | tool directives only | code comments |
 | Expected failures | `Result<V, E>` from `@sozai/result` | hand-written `{ ok: false }` unions, `catch` with class checks for our own errors |
+| Errors | `CodedError` with a reason from `error-registry.ts` | plain `Error` subclasses, checks on `name` or `message` |
+| Platform access | the `Runtime` that you are given | `globalThis`, `crypto.randomUUID()`, bare `fetch`, `Date.now()` |
+| Notifications | events from `@sozai/event` | `onX` callback options |
+| Timers in packages | a scope of `getScheduler(runtime)` | `setTimeout`, `setInterval` |
+| Repeated attempts | the piece that fits, see section 1.6 | a hand-written loop with a delay |
 | Parsed input | `readJSON({ text, check })`, `checkInput(value, check)` or a guard | `JSON.parse(text) as State` |
 | Placeholder values | real value, optional field, or throw | `{ id: '' }` to satisfy typecheck |
 | Scope of change | only what the request requires | drive-by refactors and "improvements" |
@@ -177,7 +182,7 @@ const format = (user: User) =>
 const user: User = { id: '', name: 'Alice' }
 
 // Correct -- generate or accept a real value
-const user: User = { id: crypto.randomUUID(), name: 'Alice' }
+const user: User = { id: runtime.getRandomID(), name: 'Alice' }
 
 // Correct -- make field optional if absence is meaningful
 type User = { id?: string; name: string }
@@ -221,15 +226,26 @@ Give each reason a unique `UPPER_SNAKE` name within its namespace, up to 59 char
 Keep literal codes inside `defineErrors` arguments in `error-registry.ts`.
 In Rust, keep literal codes in `error_registry.rs`.
 
-Choose one of three checks.
+### Create an error
+- Use `Registry.create(reason, { message, cause, data })` by default.
+- Write a subclass of `CodedError` only if the error has typed fields of its own, or if the class is already public API.
+  Pass `Registry.params(reason, options)` whole to `super`.
+- Give every thrown error that a caller, a log or a peer can see a reason. A plain `Error` is for a bug that nobody handles.
 
-- Use `hasCategory(error, category)` across all namespaces.
-- Use `Registry.hasCategory(error, category)` within the registry's namespace.
-- Use `Registry.is(error, reason)` for an exact reason within the registry's namespace.
+### Recognise an error
 
-Each check returns a boolean. Pass multiple categories or reasons as separate arguments to match any of them.
+| Need | Use |
+|---|---|
+| The typed error, if it was made in this process | `Registry.match(error, ...reasons)` |
+| The typed error, also if it came from a peer | `Registry.matchAny(error, ...reasons)` |
+| A yes or no for a reason, also inside wrapped errors | `Registry.is(error, ...reasons)` |
+| A yes or no for a category in one namespace | `Registry.hasCategory(error, ...categories)` |
+| A yes or no for a category in all namespaces | `hasCategory(error, ...categories)` |
+
+`match` and `matchAny` return the error or `undefined`, and ignore wrapped errors. Use them to declare a failure.
 
 Never check the namespace alone.
+Do not recognise our own errors by class or `name`. Two installed copies of a package have different classes.
 WARNING -- never branch on `message`. Its text can change.
 
 WARNING -- review every addition to `public` in `error-codes.json` because public reasons are visible to peers.
@@ -315,8 +331,7 @@ In a repository with earlier versions, keep throwing.
 | Situation | Use |
 |-----------|-----|
 | The caller should act on a failure | `Result` or `AsyncResult` from `@sozai/result` |
-| I/O that needs a retry, a timeout or cancellation, or that may not be needed | `Execution` from `@sozai/execution` |
-| A retry that must survive a restart | A stored next attempt time and `getBackoffDelay` from `@sozai/async` |
+| I/O that needs a retry, a timeout or cancellation, or that may not be needed | `Execution` from `@sozai/execution`. For other retries, see section 1.6 |
 | More than two states, such as `idle`, `running`, `failed` | A plain union |
 | Data sent over RPC, to a worker or to storage | A plain type described by the schema |
 
@@ -372,6 +387,80 @@ if (isState(value)) start(value)
 
 // Incorrect
 const state = JSON.parse(text) as State
+```
+
+---
+
+## 1.5. Runtime and events
+
+### Runtime
+- Take a `Runtime` from `@sozai/runtime` as a parameter, and pass it on.
+- Use `runtime.fetch`, `runtime.getRandomID`, `runtime.getRandomValues` and `runtime.now`. Do not use the global functions.
+- Only an application entry point or a test calls `createRuntime()`. Never call it at module level.
+
+### Events
+- Tell others that something happened with an `EventEmitter` from `@sozai/event`. Do not add `onX` callback options.
+- Expose only the `EventsSource`, which can listen. Keep the emitter, or its `EventsSink`, for the code that emits.
+- A function whose return value the code needs, such as `classify` or `resolveHost`, is a parameter and not an event.
+
+---
+
+## 1.6. Timers and retries
+
+This section needs `@sozai/scheduler` 0.1.1 and `@sozai/runtime` 0.1.3.
+
+### Timers
+- In a package, take a scope of the shared scheduler: `getScheduler(runtime).scope('<name>')`.
+- Dispose that scope with its owner. Never dispose the scheduler that you were given.
+- WARNING -- a scope stops waiting for running callbacks after 5 seconds by default, and they may still run.
+  If they use a resource that you close, such as a database, set `disposeTimeoutMs: false` on the scope.
+  Wait for its `dispose()` before you close the resource, and make each callback stop when its signal aborts.
+- To limit how much work runs at once, look at the lanes of the scheduler before you write a queue. The limit counts for the whole application.
+- In a test, use `createTestClock()`. After the shutdown, check that `pending()` is empty.
+
+### Which piece repeats an attempt
+
+| Work | Use |
+|------|-----|
+| Runs in the background until it works | `job` of the scheduler |
+| A caller waits, and the failures are declared | `Execution` with `retry` |
+| A caller waits, and the failures are thrown | `retry()` from `@sozai/async` |
+| The time of the next attempt is stored, so that it survives a restart | `getBackoffDelay()` from `@sozai/async` |
+| A stream or connection that keeps its own state | `getBackoffDelay()` from `@sozai/async` |
+
+The application wakes waiting jobs when the network returns or the computer resumes. The other pieces do not notice that,
+unless your code listens to the `wake` event of its scope.
+
+### Rules
+- Decide in each place which failures it repeats, and prove it with a test.
+  The category alone is not a safe rule: a device can be refused now and admitted a minute later.
+- WARNING -- never send a write again if its outcome is unknown. It may have run, so find out first what happened.
+  The category for this is `outcomeUnknown`.
+- Only work that is safe to start again from the beginning may be a `job`.
+- If an event can start an attempt early, do not count that attempt. Otherwise a few events make the next wait very long.
+- Merge events that arrive together into one more attempt, not one for each event.
+- When you replace a hand-written loop, keep its first delay, its longest delay and its reasons to stop.
+
+```typescript
+// Correct
+const scheduler = getScheduler(runtime).scope('sync', { disposeTimeoutMs: false })
+const syncing = scheduler.job({
+  name: 'sync',
+  lane: 'background',
+  classify: (error): JobDecision => (SyncErrors.match(error, 'PEER_BUSY') ? 'retry' : 'stop'),
+  run: ({ signal }) => sync(signal),
+})
+syncing.trigger()
+
+// Incorrect
+while (!stopped) {
+  try {
+    await sync()
+    break
+  } catch {
+    await sleep(5_000)
+  }
+}
 ```
 
 ### When input is wrong

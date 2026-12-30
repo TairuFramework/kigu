@@ -1,6 +1,6 @@
 ---
 name: deslop
-description: Use when cleaning up, reviewing or deslopping agent-written TypeScript or React code in any stack repo, or when a diff shows vacuous comments, effects that copy state, sequential awaits, positional parameters, ReturnType chains, type casts, callback options, globalThis access, hand-rolled helpers or sleep-based tests.
+description: Use when cleaning up, reviewing or deslopping agent-written TypeScript or React code in any stack repo, or when a diff shows vacuous comments, effects that copy state, sequential awaits, positional parameters, ReturnType chains, type casts, callback options, globalThis access, plain Error subclasses, unchecked JSON input, hand-rolled retries, timers or helpers, or sleep-based tests.
 ---
 
 # Deslop
@@ -15,13 +15,15 @@ A deslop changes the shape of code, never what it does.
 The output is the same code with each slop pattern below replaced by its fix.
 
 - Apply every pattern fix, including fixes that change behaviour, such as concurrency, thrown errors or absent values.
+- Keep the delays, attempt limits and stop reasons of a retry when you replace its loop.
 - Outside the pattern fixes, keep every observable behaviour: return values, retry counts, indices, URLs, headers and request bodies.
 - Add code only where a fix requires it, such as a named type, a params object or an injected runtime.
 - List the behaviour changes caused by pattern fixes in the report.
 - Report behaviour bugs you notice as findings. Fix them only when the user asks.
 - Edit tests only to delete vanity tests, replace sleep waits, and follow API changes from the deslop.
 
-Out of scope: new constants for literals, new headers, URL encoding, response validation, new error paths, new helpers and new test cases.
+Out of scope: new constants for literals, new headers, URL encoding, new helpers and new test cases.
+Input checks and new error paths are also out of scope, with one exception: add what `kigu-check-code` requires, and nothing more.
 
 ## Procedure
 
@@ -30,6 +32,7 @@ Out of scope: new constants for literals, new headers, URL encoding, response va
 3. Read each hit in context, then apply the fix.
 4. For comments, follow `kigu:cleanup-comments`. Never write a new comment.
 5. Run Biome, then the repo typecheck, then targeted tests for touched files only.
+   Then run `kigu-check-code` on the touched paths, or `pnpm run check:code`. If the repo has a `check:error-codes` script, run it too.
 6. Report fixes per pattern, plus the behaviour bugs you found and left.
 
 ## Slop patterns
@@ -44,10 +47,17 @@ Out of scope: new constants for literals, new headers, URL encoding, response va
 | Sequential independent awaits | consecutive `await` lines, `await` inside `for` | `Promise.all` when no call needs another's result. |
 | Callback option | `onX:` in options or params types | `EventEmitter` from `@sozai/event`. Delete the option, without adding events, if no caller uses it. |
 | Global runtime access | `globalThis.crypto`, `crypto.randomUUID`, bare `fetch(`, `Date.now()` | Take a `Runtime` from `@sozai/runtime` and call `runtime.fetch`, `runtime.getRandomID`, `runtime.now`. Thread it from the caller or the app's existing runtime source. Never call `createRuntime()` at module level. |
-| Hand-rolled async helper | `new Promise((resolve) => setTimeout`, local retry loops | `sleep`, `retry` and `defer` from `@sozai/async`. |
+| Hand-rolled async helper | `new Promise((resolve) => setTimeout` | `sleep` and `defer` from `@sozai/async`. |
+| Hand-rolled retry | a loop with `catch` and a delay, `attempts++`, `2 ** attempt` | Choose the piece with the table in section 1.6 of the conventions. Never repeat a write whose outcome is unknown. If the loop does that, report a behaviour bug. |
+| Raw timer in a package | `setTimeout(`, `setInterval(` | A scope of `getScheduler(runtime)`, disposed with its owner. |
+| Plain error class | `extends Error` | A reason in `error-registry.ts` and `Registry.create`. Keep the class, as a subclass of `CodedError`, only if it is public API or has typed fields. |
+| Error recognised by text or class | `error.name ===`, `.message.includes`, `instanceof` on our own errors | `Registry.match`, or `Registry.matchAny` if it can come from a peer. |
+| Hand-written result | `{ ok: false`, `{ success: false` | `Result` or `AsyncResult` from `@sozai/result`. Keep a plain union for more than two states, and for data sent over RPC or stored. |
+| Unchecked input | `JSON.parse(` or `.json()` followed by `as` or a typed variable | `readJSON` or `checkInput` from `@sozai/json`. |
+| `void` that hides a failure | `void save()`, `onClick={async` | Handle the error in the function or with `.catch(handler)`. Check or return a `Result`. |
 | Default no-op callback | `= () => {}` | Make the parameter optional and call it with `?.()`. |
 | Compat re-export | `export { x as y }`, re-export-only modules | Delete it and update the importers. |
-| Silent swallow | `.catch(() => {})`, empty `catch {}`, `void load()` when `load` does not handle its own errors | Await and propagate, or handle the error explicitly. An empty `catch` inside a retry loop means the loop becomes `retry` from `@sozai/async`, which throws on exhaustion. |
+| Silent swallow | `.catch(() => {})`, empty `catch {}`, `void load()` when `load` does not handle its own errors | Await and propagate, or handle the error explicitly. An empty `catch` inside a retry loop is a hand-rolled retry. |
 | Placeholder value | `?? ''`, `?? 0`, `'x'` | Model absence with `null` or a missing branch, per conventions. |
 
 ## React
@@ -89,6 +99,9 @@ Search for the repo's request hook before keeping a loader effect. A cancelled f
 | "`useMemo` is safer than computing in render" | Cheap derivations go in render. The React Compiler handles memoisation. |
 | "The fix changes behaviour, so I will leave the slop" | Pattern fixes may change behaviour. Apply them and list the change. |
 | "`retry` throws on exhaustion, so I keep the loop" | Silent exhaustion is the slop. Throwing is the fix. |
+| "Every loop becomes `retry`" | `retry` is only for a caller that waits. Background work is a `job`, and a stored attempt uses `getBackoffDelay`. |
+| "`void` makes the check pass" | The failure is still lost. Handle it. |
+| "The peer always sends valid data" | It can be another version, or hostile. Check the input. |
 | "No runtime source, so I create one in the module" | A module-level runtime is global access again. Take it as a parameter or prop. |
 | "A local type replaces the cast" | A stand-in hides the upstream gap. Report it. |
 | "The callback option is simple" | Callback options are the pattern the stack replaced with events. |
