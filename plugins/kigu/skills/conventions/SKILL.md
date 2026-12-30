@@ -437,6 +437,8 @@ unless your code listens to the `wake` event of its scope.
 - WARNING -- never send a write again if its outcome is unknown. It may have run, so find out first what happened.
   The category for this is `outcomeUnknown`.
 - Only work that is safe to start again from the beginning may be a `job`.
+- If a job ends as expected, for example because the owner closed or the request was refused, return from `run`.
+  `'stop'` reports a failure.
 - If an event can start an attempt early, do not count that attempt. Otherwise a few events make the next wait very long.
 - Merge events that arrive together into one more attempt, not one for each event.
 - When you replace a hand-written loop, keep its first delay, its longest delay and its reasons to stop.
